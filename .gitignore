@@ -1,0 +1,15 @@
+# Build output
+.build/
+build/
+*.xcodeproj/xcuserdata/
+.swiftpm/xcode/xcuserdata/
+DerivedData/
+
+# Signing material: never commit
+*.p12
+*.pem
+*.cer
+*.mobileprovision
+
+# macOS
+.DS_Store

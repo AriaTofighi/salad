@@ -1,0 +1,44 @@
+// swift-tools-version: 6.0
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import PackageDescription
+
+/// Module layout follows PLAN.md §3. Each library target owns one subsystem;
+/// `SaladApp` is the menu bar agent that wires them together.
+let package = Package(
+    name: "Salad",
+    platforms: [.macOS(.v14)],
+    products: [
+        .executable(name: "Salad", targets: ["SaladApp"])
+    ],
+    targets: [
+        // Foundation layer: settings, permissions, logging, shared utilities.
+        .target(name: "SaladKit"),
+
+        // Subsystems (skeletons in Phase 0, filled in by later phases).
+        .target(name: "SaladInput", dependencies: ["SaladKit"]),
+        .target(name: "SaladAX", dependencies: ["SaladKit"]),
+        .target(name: "SaladHints", dependencies: ["SaladKit"]),
+        .target(name: "SaladSearch", dependencies: ["SaladKit"]),
+        .target(name: "SaladOverlay", dependencies: ["SaladKit"]),
+        .target(name: "SaladActions", dependencies: ["SaladKit", "SaladAX"]),
+        .target(name: "SaladVision", dependencies: ["SaladKit", "SaladAX"]),
+        .target(name: "SaladSpaces", dependencies: ["SaladKit", "SaladAX"]),
+        .target(name: "SaladMenus", dependencies: ["SaladKit", "SaladAX", "SaladSearch"]),
+        .target(name: "SaladUI", dependencies: ["SaladKit"]),
+
+        // The app itself.
+        .executableTarget(
+            name: "SaladApp",
+            dependencies: [
+                "SaladKit", "SaladInput", "SaladAX", "SaladHints", "SaladSearch",
+                "SaladOverlay", "SaladActions", "SaladVision", "SaladSpaces",
+                "SaladMenus", "SaladUI",
+            ],
+            path: "App"
+        ),
+
+        // Tests (Swift Testing; runs with Command Line Tools, no Xcode needed).
+        .testTarget(name: "SaladKitTests", dependencies: ["SaladKit"]),
+    ]
+)

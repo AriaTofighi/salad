@@ -1,0 +1,61 @@
+# Salad 🥗
+
+**Keyboard shortcuts for every button on your Mac.** Press a hotkey, a short label appears on every button, link and field on screen, and typing a label clicks it. Salad also lets you fuzzy-search on-screen controls, scroll with `h j k l`, and navigate Mission Control from the keyboard.
+
+Free and open source (GPL-3.0). No trial, no license key, no telemetry.
+
+> **Status: pre-alpha (Phase 0).** The app currently runs as a menu bar item and walks you through granting Accessibility access. Labels, search and scrolling arrive in Phases 1–3. See [PLAN.md](PLAN.md) for the full roadmap.
+
+## Requirements
+
+- macOS 14 Sonoma or later
+- Accessibility permission (Salad reads and clicks on-screen controls, and never sends anything off your Mac)
+
+## Install
+
+Download `Salad.zip` from the [Releases](https://github.com/AriaTofighi/salad/releases) page, unzip it, and move `Salad.app` to `/Applications`.
+
+Salad isn't notarized by Apple, so macOS blocks it the first time it's opened. To allow it, do either of these:
+
+- Open Salad once, then go to **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**.
+- Or run:
+
+  ```bash
+  xattr -dr com.apple.quarantine /Applications/Salad.app
+  ```
+
+Every release lists SHA-256 checksums and has a GitHub build-provenance attestation, so you can check the download is the one CI built:
+
+```bash
+gh attestation verify Salad.zip --repo AriaTofighi/salad
+```
+
+## Build from source
+
+You need the Xcode Command Line Tools (Swift 6) or Xcode 16+.
+
+```bash
+make cert   # one time: creates a self-signed "Salad Code Signing" certificate
+make run    # builds build/debug/Salad.app and launches it
+```
+
+`make cert` matters: macOS ties Accessibility permission to the app's signature. Without a stable certificate the app is ad-hoc signed, and you'd have to re-grant permission after every build.
+
+Other targets:
+
+| Command | What it does |
+|---|---|
+| `make build` | Debug build of the binary |
+| `make test` | Unit tests (Swift Testing) |
+| `make app` / `make release` | Assemble and sign `Salad.app` (debug / release) |
+| `make lint` / `make format` | Check / apply `swift format` |
+
+You can also open `Package.swift` in Xcode.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Bug reports about specific apps are especially useful: there's an issue template for them.
+
+## License
+
+[GPL-3.0-or-later](LICENSE). © 2026 Salad contributors.

@@ -1,0 +1,38 @@
+name: App compatibility
+description: Salad misses, mislabels or can't click controls in a specific app.
+labels: [app-compat]
+body:
+  - type: input
+    id: app
+    attributes:
+      label: App name and version
+      placeholder: e.g. Slack 4.41.105
+    validations:
+      required: true
+  - type: input
+    id: bundle-id
+    attributes:
+      label: Bundle ID (optional)
+      description: "Find it with: osascript -e 'id of app \"AppName\"'"
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      multiple: true
+      options: [Labels, Search, Scroll, Mission Control, Vision, Menu palette, Grid]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What's wrong?
+      description: Which controls are missing or wrong? A screenshot with Salad active helps most.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Salad and macOS versions
+      placeholder: e.g. Salad 0.4.0, macOS 26.1
+    validations:
+      required: true

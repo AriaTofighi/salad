@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import ApplicationServices
+import CoreGraphics
+import Testing
+
+@testable import SaladAX
+
+@Suite("Deduplicator and Actionability")
+struct DeduplicatorTests {
+    /// Any AXUIElement works as a placeholder; creating one needs no permission.
+    let dummy = AXElement.application(pid: getpid())
+
+    func item(_ frame: CGRect, press: Bool = true, depth: Int = 0, role: String = "AXButton") -> UIElementSnapshot {
+        UIElementSnapshot(
+            element: dummy, role: role, subrole: nil, title: nil, frame: frame, canPress: press, depth: depth)
+    }
+
+    @Test("nearly identical frames collapse to one, preferring the pressable element")
+    func prefersPressable() {
+        let row = item(CGRect(x: 0, y: 0, width: 200, height: 20), press: false, depth: 3, role: "AXRow")
+        let button = item(CGRect(x: 1, y: 0, width: 199, height: 20), press: true, depth: 2)
+        let result = Deduplicator.deduplicate([row, button])
+        #expect(result.count == 1)
+        #expect(result[0].role == "AXButton")
+    }
+
+    @Test("with equal pressability, the deeper element wins")
+    func prefersDeeper() {
+        let outer = item(CGRect(x: 0, y: 0, width: 50, height: 50), depth: 1)
+        let inner = item(CGRect(x: 0, y: 0, width: 50, height: 49), depth: 4)
+        #expect(Deduplicator.deduplicate([outer, inner]).map(\.depth) == [4])
+    }
+
+    @Test("separate controls are all kept")
+    func keepsDistinct() {
+        let items = (0..<10).map { item(CGRect(x: $0 * 30, y: 0, width: 25, height: 20)) }
+        #expect(Deduplicator.deduplicate(items).count == 10)
+    }
+
+    @Test("a small control inside a big one is kept")
+    func keepsNested() {
+        let big = item(CGRect(x: 0, y: 0, width: 300, height: 100))
+        let small = item(CGRect(x: 10, y: 10, width: 20, height: 20))
+        #expect(Deduplicator.deduplicate([big, small]).count == 2)
+    }
+
+    @Test("reading order is top to bottom, then left to right")
+    func readingOrder() {
+        let a = item(CGRect(x: 100, y: 10, width: 10, height: 10))
+        let b = item(CGRect(x: 5, y: 12, width: 10, height: 10))  // same 8pt band as a? 10/8=1, 12/8=1
+        let c = item(CGRect(x: 0, y: 100, width: 10, height: 10))
+        let ordered = Deduplicator.readingOrder([c, a, b]).map(\.frame.minX)
+        #expect(ordered == [5, 100, 0])
+    }
+
+    @Test("actionability: roles, probed roles and actions")
+    func actionability() {
+        #expect(Actionability.isActionable(role: "AXButton", actions: nil))
+        #expect(!Actionability.isActionable(role: "AXGroup", actions: nil))
+        #expect(!Actionability.isActionable(role: "AXImage", actions: []))
+        #expect(Actionability.isActionable(role: "AXImage", actions: ["AXPress"]))
+        #expect(Actionability.isActionable(role: "AXStaticText", actions: ["AXPress"]))
+        // A context menu alone doesn't make text a click target.
+        #expect(!Actionability.isActionable(role: "AXStaticText", actions: ["AXShowMenu"]))
+    }
+
+    @Test("text fields and rows are clicked with the mouse, buttons with AXPress")
+    func clickMethod() {
+        #expect(Actionability.prefersPress(role: "AXButton", actions: nil))
+        #expect(!Actionability.prefersPress(role: "AXTextField", actions: nil))
+        #expect(!Actionability.prefersPress(role: "AXRow", actions: ["AXPress"]))
+        #expect(!Actionability.prefersPress(role: "AXImage", actions: ["AXOpen"]))
+    }
+}

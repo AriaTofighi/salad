@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import AppKit
+import QuartzCore
+import SaladKit
+
+/// Draws labels above everything, on every screen (PLAN.md §4.6).
+///
+/// One transparent, click-through, non-activating panel per screen, kept alive between
+/// activations. Labels are plain Core Animation layers, so hundreds render within a frame.
+@MainActor
+public final class OverlayController {
+    /// One label to draw: its text and the element's frame in AX coordinates.
+    public struct Item: Sendable {
+        public let label: String
+        public let axFrame: CGRect
+
+        public init(label: String, axFrame: CGRect) {
+            self.label = label
+            self.axFrame = axFrame
+        }
+    }
+
+    public var theme: LabelTheme = .classic
+
+    private var panels: [(screen: NSScreen, panel: NSPanel)] = []
+    private var labels: [(item: Item, layer: CALayer, text: CATextLayer)] = []
+    private var screenObserver: NSObjectProtocol?
+
+    public init() {
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.rebuildPanels() }
+        }
+    }
+
+    public var isVisible: Bool { !labels.isEmpty }
+
+    /// Shows labels for `items`. Returns `false` if there's no screen to draw on.
+    @discardableResult
+    public func show(_ items: [Item]) -> Bool {
+        hide()
+        guard let space = CoordinateSpace.current() else { return false }
+        if panels.count != NSScreen.screens.count { rebuildPanels() }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for item in items {
+            let cocoa = space.cocoaRect(fromAX: item.axFrame)
+            // The label's top-left sits on the element's top-left corner.
+            let anchor = CGPoint(x: cocoa.minX, y: cocoa.maxY)
+            guard let host = panelIndex(containing: anchor) ?? panelIndex(containing: cocoa.center) else { continue }
+            let (screen, panel) = panels[host]
+            guard let root = panel.contentView?.layer else { continue }
+
+            let (layer, text) = makeLabel(item.label, scale: screen.backingScaleFactor)
+            var origin = CGPoint(x: anchor.x - screen.frame.minX, y: anchor.y - screen.frame.minY - layer.bounds.height)
+            // Keep the whole label on its screen.
+            origin.x = min(max(origin.x, 0), screen.frame.width - layer.bounds.width)
+            origin.y = min(max(origin.y, 0), screen.frame.height - layer.bounds.height)
+            layer.frame.origin = origin
+            root.addSublayer(layer)
+            labels.append((item, layer, text))
+        }
+        CATransaction.commit()
+
+        for (_, panel) in panels { panel.orderFrontRegardless() }
+        return true
+    }
+
+    /// Hides labels that don't start with `typed`, and dims the typed letters on the rest.
+    public func update(typed: String) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (item, layer, text) in labels {
+            let matches = item.label.hasPrefix(typed)
+            layer.isHidden = !matches
+            if matches { text.string = attributed(item.label, typedCount: typed.count) }
+        }
+        CATransaction.commit()
+    }
+
+    public func hide() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (_, layer, _) in labels { layer.removeFromSuperlayer() }
+        CATransaction.commit()
+        labels.removeAll()
+        for (_, panel) in panels { panel.orderOut(nil) }
+    }
+
+    // MARK: Building
+
+    private func makeLabel(_ label: String, scale: CGFloat) -> (CALayer, CATextLayer) {
+        let string = attributed(label, typedCount: 0)
+        let textSize = string.size()
+        let size = CGSize(
+            width: ceil(textSize.width) + theme.horizontalPadding * 2,
+            height: ceil(textSize.height) + theme.verticalPadding * 2)
+
+        let layer = CALayer()
+        layer.bounds = CGRect(origin: .zero, size: size)
+        layer.anchorPoint = .zero
+        layer.backgroundColor = theme.background.cgColor
+        layer.borderColor = theme.border.cgColor
+        layer.borderWidth = 0.5
+        layer.cornerRadius = theme.cornerRadius
+        layer.shadowOpacity = 0.25
+        layer.shadowRadius = 1.5
+        layer.shadowOffset = CGSize(width: 0, height: -0.5)
+        layer.contentsScale = scale
+
+        let text = CATextLayer()
+        text.string = string
+        text.contentsScale = scale
+        text.alignmentMode = .center
+        text.frame = CGRect(
+            x: 0, y: theme.verticalPadding, width: size.width, height: ceil(textSize.height))
+        layer.addSublayer(text)
+        return (layer, text)
+    }
+
+    /// Labels are shown in capitals for legibility; matching is case-insensitive.
+    private func attributed(_ label: String, typedCount: Int) -> NSAttributedString {
+        let display = label.uppercased()
+        let result = NSMutableAttributedString(
+            string: display, attributes: [.font: theme.font, .foregroundColor: theme.text])
+        if typedCount > 0 {
+            let length = min(typedCount, (display as NSString).length)
+            result.addAttribute(.foregroundColor, value: theme.typedText, range: NSRange(location: 0, length: length))
+        }
+        return result
+    }
+
+    private func panelIndex(containing point: CGPoint) -> Int? {
+        panels.firstIndex { NSMouseInRect(point, $0.screen.frame, false) }
+    }
+
+    private func rebuildPanels() {
+        let wasVisible = isVisible
+        hide()
+        for (_, panel) in panels { panel.close() }
+        panels = NSScreen.screens.map { screen in (screen, Self.makePanel(for: screen)) }
+        if wasVisible { Log.overlay.info("Screens changed while labels were showing; labels cleared") }
+    }
+
+    private static func makePanel(for screen: NSScreen) -> NSPanel {
+        let panel = NSPanel(
+            contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
+            defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.level = .screenSaver
+        panel.ignoresMouseEvents = true
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.setFrame(screen.frame, display: false)
+
+        let view = NSView(frame: CGRect(origin: .zero, size: screen.frame.size))
+        view.wantsLayer = true
+        panel.contentView = view
+        return panel
+    }
+}

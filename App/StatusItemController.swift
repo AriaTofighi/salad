@@ -49,6 +49,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         permissionItem.isEnabled = false
         menu.addItem(permissionItem)
 
+        let shortcut = NSMenuItem(title: "Show labels: ⇧⌘Space", action: nil, keyEquivalent: "")
+        shortcut.isEnabled = false
+        menu.addItem(shortcut)
+
         setupItem.title = "Set Up Accessibility Access…"
         setupItem.target = self
         setupItem.action = #selector(openSetup)

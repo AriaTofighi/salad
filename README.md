@@ -4,7 +4,7 @@
 
 Free and open source (GPL-3.0). No trial, no license key, no telemetry.
 
-> **Status: pre-alpha (Phase 0).** The app currently runs as a menu bar item and walks you through granting Accessibility access. Labels, search and scrolling arrive in Phases 1–3. See [PLAN.md](PLAN.md) for the full roadmap.
+> **Status: pre-alpha (Phase 1).** Press ⇧⌘Space and labels appear on the buttons, fields, rows and menus of the app in front of you; type a label to click it, Esc to cancel. Search, scrolling, browsers and settings arrive in Phases 2–5. See [PLAN.md](PLAN.md) for the full roadmap.
 
 ## Requirements
 

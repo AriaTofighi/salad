@@ -18,7 +18,7 @@ let package = Package(
         // Subsystems (skeletons in Phase 0, filled in by later phases).
         .target(name: "SaladInput", dependencies: ["SaladKit"]),
         .target(name: "SaladAX", dependencies: ["SaladKit"]),
-        .target(name: "SaladHints", dependencies: ["SaladKit"]),
+        .target(name: "SaladHints"),
         .target(name: "SaladSearch", dependencies: ["SaladKit"]),
         .target(name: "SaladOverlay", dependencies: ["SaladKit"]),
         .target(name: "SaladActions", dependencies: ["SaladKit", "SaladAX"]),
@@ -40,5 +40,8 @@ let package = Package(
 
         // Tests (Swift Testing; runs with Command Line Tools, no Xcode needed).
         .testTarget(name: "SaladKitTests", dependencies: ["SaladKit"]),
+        .testTarget(name: "SaladInputTests", dependencies: ["SaladInput"]),
+        .testTarget(name: "SaladAXTests", dependencies: ["SaladAX"]),
+        .testTarget(name: "SaladHintsTests", dependencies: ["SaladHints"]),
     ]
 )

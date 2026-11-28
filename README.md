@@ -4,7 +4,22 @@
 
 Free and open source (GPL-3.0). No trial, no license key, no telemetry.
 
-> **Status: pre-alpha (Phase 1).** Press ⇧⌘Space and labels appear on the buttons, fields, rows and menus of the app in front of you; type a label to click it, Esc to cancel. Search, scrolling, browsers and settings arrive in Phases 2–5. See [PLAN.md](PLAN.md) for the full roadmap.
+> **Status: pre-alpha (Phase 2).** Press ⇧⌘Space and labels appear on the controls of the app in front of you: type a label to click it. Press `/` to search controls by their text instead, Tab to move between matches, Return to click. Scrolling, browsers and settings arrive in Phases 3–5. See [PLAN.md](PLAN.md) for the full roadmap.
+
+## Keys
+
+| Where | Key | Does |
+|---|---|---|
+| Anywhere | ⇧⌘Space | Show labels (press again to hide) |
+| Labels | a label's letters | Click it |
+| Labels | `/` | Switch to search |
+| Search | letters | Filter by text (`*` or `;` shows everything) |
+| Search | Tab / ↓ / ⌃N, ⇧Tab / ↑ / ⌃P | Next / previous match |
+| Search | Shift + a label's letters | Jump to that match |
+| Search | `?` | Show what the focused match can be searched by |
+| Both | Return (or the last letter of a label) | Click · with ⇧ right-click · ⌘ ⌘-click · ⌥ hover · ⌃ focus |
+| Both | Return again right after a click | Double-click |
+| Both | Delete / Esc | Undo a letter / cancel |
 
 ## Requirements
 

@@ -62,7 +62,7 @@ enum Benchmark {
             log.error("bench: no Accessibility permission")
             return
         }
-        guard let area = LabelModeController.visibleArea() else { return }
+        guard let area = ModeController.visibleArea() else { return }
 
         for bundleID in bundleIDs {
             guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else {
@@ -73,9 +73,22 @@ enum Benchmark {
             var last: ElementDiscovery.Result?
             for _ in 0..<runs {
                 let result = await discovery.discover(pid: app.processIdentifier, visibleArea: area)
-                times.append(Double(LabelModeController.ms(result.duration)) ?? 0)
+                times.append(Double(ModeController.ms(result.duration)) ?? 0)
                 last = result
             }
+            // Search mode also reads each element's text.
+            var searchTimes: [Double] = []
+            var withText: ElementDiscovery.Result?
+            for _ in 0..<runs {
+                let result = await discovery.discover(pid: app.processIdentifier, visibleArea: area, collectText: true)
+                searchTimes.append(Double(ModeController.ms(result.duration)) ?? 0)
+                withText = result
+            }
+            let searchMedian = searchTimes.sorted()[searchTimes.count / 2]
+            let named = withText?.elements.filter { $0.text.displayName != nil }.count ?? 0
+            log.notice(
+                "bench \(bundleID, privacy: .public) search: median \(searchMedian, format: .fixed(precision: 1), privacy: .public) ms, \(named, privacy: .public)/\(withText?.elements.count ?? 0, privacy: .public) elements have searchable text"
+            )
             guard let last else { continue }
             let sorted = times.sorted()
             let roles = Dictionary(grouping: last.elements, by: \.role).mapValues(\.count)

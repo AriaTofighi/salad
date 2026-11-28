@@ -29,4 +29,6 @@ public enum KeyCode {
     public static let delete: CGKeyCode = 51
     public static let escape: CGKeyCode = 53
     public static let keypadEnter: CGKeyCode = 76
+    public static let downArrow: CGKeyCode = 125
+    public static let upArrow: CGKeyCode = 126
 }

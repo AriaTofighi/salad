@@ -33,6 +33,18 @@ public final class KeyTap: @unchecked Sendable {
         set { state.withLock { $0.isCapturing = newValue } }
     }
 
+    /// Captures the next press of `keyCode` within `duration`, even though no mode is active.
+    public func arm(keyCode: CGKeyCode, for duration: Duration) {
+        let (seconds, attoseconds) = duration.components
+        let nanos = UInt64(seconds) * 1_000_000_000 + UInt64(attoseconds / 1_000_000_000)
+        let deadline = DispatchTime.now().uptimeNanoseconds + nanos
+        state.withLock { $0.arm(keyCode: keyCode, until: deadline) }
+    }
+
+    public func disarm() {
+        state.withLock { $0.disarm() }
+    }
+
     /// Creates the tap. Fails (returns `false`) until Salad has Accessibility permission.
     @discardableResult
     public func start() -> Bool {
@@ -80,7 +92,8 @@ public final class KeyTap: @unchecked Sendable {
         case .keyDown, .keyUp:
             let keyCode = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
             let isDown = type == .keyDown
-            let swallow = state.withLock { $0.shouldSwallow(keyCode: keyCode, isDown: isDown) }
+            let now = DispatchTime.now().uptimeNanoseconds
+            let swallow = state.withLock { $0.shouldSwallow(keyCode: keyCode, isDown: isDown, now: now) }
             if swallow && isDown {
                 let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
                 onKey(KeyInput(keyCode: keyCode, flags: event.flags, isRepeat: isRepeat))

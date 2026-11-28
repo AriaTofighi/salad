@@ -19,7 +19,7 @@ let package = Package(
         .target(name: "SaladInput", dependencies: ["SaladKit"]),
         .target(name: "SaladAX", dependencies: ["SaladKit"]),
         .target(name: "SaladHints"),
-        .target(name: "SaladSearch", dependencies: ["SaladKit"]),
+        .target(name: "SaladSearch"),
         .target(name: "SaladOverlay", dependencies: ["SaladKit"]),
         .target(name: "SaladActions", dependencies: ["SaladKit", "SaladAX"]),
         .target(name: "SaladVision", dependencies: ["SaladKit", "SaladAX"]),
@@ -43,5 +43,7 @@ let package = Package(
         .testTarget(name: "SaladInputTests", dependencies: ["SaladInput"]),
         .testTarget(name: "SaladAXTests", dependencies: ["SaladAX"]),
         .testTarget(name: "SaladHintsTests", dependencies: ["SaladHints"]),
+        .testTarget(name: "SaladSearchTests", dependencies: ["SaladSearch"]),
+        .testTarget(name: "SaladActionsTests", dependencies: ["SaladActions"]),
     ]
 )

@@ -16,7 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var discovery = ElementDiscovery(pool: pool)
 
     private var keyTap: KeyTap?
-    private var labelMode: LabelModeController?
+    private var modes: ModeController?
     private var statusItem: StatusItemController?
     private var onboardingWindow: NSWindow?
 
@@ -70,19 +70,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let tap = KeyTap { key in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    (NSApp.delegate as? AppDelegate)?.labelMode?.handle(key)
+                    (NSApp.delegate as? AppDelegate)?.modes?.handle(key)
                 }
             }
         }
         keyTap = tap
 
-        labelMode = LabelModeController(
+        modes = ModeController(
             keyTap: tap, layout: KeyboardLayout(), discovery: discovery, overlay: OverlayController(),
             clicker: Clicker(pool: pool),
             canStart: { [weak self] in self?.ensureReady() ?? false })
 
         let registered = HotKeyCenter.shared.register(.shiftCommandSpace) { [weak self] in
-            self?.labelMode?.toggle()
+            self?.modes?.toggle()
         }
         if registered == nil {
             Log.app.error("⇧⌘Space is already taken by another app; label mode has no shortcut")

@@ -1,0 +1,467 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import AppKit
+import SaladAX
+import SaladActions
+import SaladHints
+import SaladInput
+import SaladKit
+import SaladOverlay
+import SaladSearch
+import SaladUI
+
+/// Runs label mode (PLAN.md F1) and search mode (F2), and performs the actions they pick (F3).
+///
+/// - **Label mode**: the hotkey labels every actionable element; typing a label acts on it.
+///   `/` switches to search.
+/// - **Search mode**: typing filters elements by their text; the best match is focused (green
+///   ring), Tab/↓/⌃N and ⇧Tab/↑/⌃P move the focus, Shift+label jumps to a match, Return acts.
+///
+/// In both, modifiers on the confirming key pick the action (see `ClickAction.forConfirm`), and
+/// pressing Return again right after a mouse click turns it into a double-click.
+@MainActor
+final class ModeController {
+    enum Kind: String {
+        case labels
+        case search
+    }
+
+    private enum State {
+        case idle
+        /// Discovery is running. Keys typed meanwhile are buffered and replayed.
+        case discovering(Kind, task: Task<Void, Never>, pending: [KeyInput])
+        case labels(LabelSession)
+        case search(SearchSession)
+    }
+
+    private struct LabelSession {
+        let pid: pid_t
+        let elements: [UIElementSnapshot]
+        var matcher: LabelMatcher
+    }
+
+    private struct SearchSession {
+        let pid: pid_t
+        let elements: [UIElementSnapshot]
+        let index: SearchIndex
+        let windowFrame: CGRect?
+        var query = ""
+        /// Indices into `elements`, best match first.
+        var results: [Int] = []
+        /// Position in `results` of the focused match.
+        var focus = 0
+        /// Labels on the current results, for Shift+label jumps.
+        var jump = LabelMatcher(labels: [])
+        var inspecting = false
+
+        var focused: UIElementSnapshot? {
+            results.indices.contains(focus) ? elements[results[focus]] : nil
+        }
+    }
+
+    /// Most search results that get a label at once.
+    private static let maxResults = 300
+
+    private let keyTap: KeyTap
+    private let layout: KeyboardLayout
+    private let discovery: ElementDiscovery
+    private let overlay: OverlayController
+    private let clicker: Clicker
+    private let generator = LabelGenerator()
+    private let canStart: () -> Bool
+
+    private let pillModel = SearchPillModel()
+    private lazy var pill = FloatingPanel(rootView: SearchPillView(model: pillModel))
+    private let inspectorModel = InspectorModel()
+    private lazy var inspector = FloatingPanel(rootView: InspectorView(model: inspectorModel))
+
+    private var state = State.idle
+    private var lastToggle = ContinuousClock.now - .seconds(1)
+    private var activationObserver: NSObjectProtocol?
+    /// After a mouse click, Return within the double-click interval sends the second click.
+    private var pendingDouble: (target: UIElementSnapshot, pid: pid_t, deadline: ContinuousClock.Instant)?
+
+    /// - Parameter canStart: Checks permissions; called on every activation.
+    init(
+        keyTap: KeyTap, layout: KeyboardLayout, discovery: ElementDiscovery, overlay: OverlayController,
+        clicker: Clicker, canStart: @escaping () -> Bool
+    ) {
+        self.keyTap = keyTap
+        self.layout = layout
+        self.discovery = discovery
+        self.overlay = overlay
+        self.clicker = clicker
+        self.canStart = canStart
+
+        // Switching apps mid-mode makes the labels meaningless.
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dismiss(reason: "app switched") }
+        }
+    }
+
+    var isIdle: Bool {
+        if case .idle = state { return true }
+        return false
+    }
+
+    /// The hotkey: starts label mode, or ends whichever mode is running.
+    func toggle() {
+        // The same press can arrive through both the hotkey and the key tap; count it once.
+        let now = ContinuousClock.now
+        guard now - lastToggle > .milliseconds(200) else { return }
+        lastToggle = now
+
+        if isIdle { activate(.labels) } else { dismiss(reason: "toggled off") }
+    }
+
+    // MARK: Activation
+
+    private func activate(_ kind: Kind) {
+        guard canStart() else { return }
+        guard !SecureInput.isEnabled else {
+            Log.modes.notice("Not starting: Secure Input is on, so typed keys can't be read")
+            NSSound.beep()
+            return
+        }
+        guard let app = NSWorkspace.shared.frontmostApplication,
+            app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        else { return }
+        startDiscovery(kind, pid: app.processIdentifier, appName: app.localizedName ?? app.bundleIdentifier ?? "app")
+    }
+
+    private func startDiscovery(_ kind: Kind, pid: pid_t, appName: String) {
+        guard let visibleArea = Self.visibleArea() else { return }
+        pendingDouble = nil
+        keyTap.disarm()
+        keyTap.isCapturing = true
+        let started = ContinuousClock.now
+
+        let task = Task { [discovery] in
+            let result = await discovery.discover(pid: pid, visibleArea: visibleArea, collectText: kind == .search)
+            self.present(result, kind: kind, appName: appName, started: started)
+        }
+        state = .discovering(kind, task: task, pending: [])
+    }
+
+    private func present(
+        _ result: ElementDiscovery.Result, kind: Kind, appName: String, started: ContinuousClock.Instant
+    ) {
+        guard case .discovering(kind, _, let pending) = state else { return }  // dismissed meanwhile
+
+        guard !result.elements.isEmpty else {
+            Log.modes.notice(
+                "Nothing to label in \(appName, privacy: .public) (\(result.scope.rawValue, privacy: .public))")
+            NSSound.beep()
+            dismiss(reason: "nothing to label")
+            return
+        }
+
+        switch kind {
+        case .labels:
+            let labels = generator.labels(count: result.elements.count)
+            overlay.show(zip(labels, result.elements).map { OverlayController.Item(label: $0, axFrame: $1.frame) })
+            state = .labels(
+                LabelSession(pid: result.pid, elements: result.elements, matcher: LabelMatcher(labels: labels)))
+        case .search:
+            var session = SearchSession(
+                pid: result.pid, elements: result.elements, index: Self.searchIndex(for: result.elements),
+                windowFrame: result.windowFrame)
+            recompute(&session)
+            showPill(for: session)
+            state = .search(session)
+        }
+
+        let done = ContinuousClock.now
+        Log.modes.info(
+            "\(kind.rawValue, privacy: .public): \(result.elements.count, privacy: .public) elements in \(appName, privacy: .public) (\(result.scope.rawValue, privacy: .public), \(result.nodesVisited, privacy: .public) nodes). Discovery \(Self.ms(result.duration), privacy: .public) ms, total \(Self.ms(done - started), privacy: .public) ms"
+        )
+        for key in pending { handle(key) }
+    }
+
+    // MARK: Keys
+
+    /// Every key pressed while capturing (or an armed key) ends up here, on the main actor.
+    func handle(_ key: KeyInput) {
+        switch state {
+        case .idle:
+            handleArmed(key)
+        case .discovering(let kind, let task, var pending):
+            if key.keyCode == KeyCode.escape { return dismiss(reason: "escape") }
+            pending.append(key)
+            state = .discovering(kind, task: task, pending: pending)
+        case .labels(var session):
+            processLabels(key, in: &session)
+        case .search(var session):
+            processSearch(key, in: &session)
+        }
+    }
+
+    private func processLabels(_ key: KeyInput, in session: inout LabelSession) {
+        if key.keyCode == KeyCode.escape { return dismiss(reason: "escape") }
+        if key.keyCode == KeyCode.space, key.modifiers == [.maskCommand, .maskShift] { return toggle() }
+
+        switch key.keyCode {
+        case KeyCode.delete:
+            session.matcher.backspace()
+            state = .labels(session)
+            overlay.update(typed: session.matcher.typed)
+            return
+        case KeyCode.space, KeyCode.returnKey, KeyCode.keypadEnter:
+            if !session.matcher.typed.isEmpty, let only = session.matcher.onlyCandidate {
+                act(ClickAction.forConfirm(modifiers: key.modifiers), on: session.elements[only], pid: session.pid)
+            }
+            return
+        default:
+            break
+        }
+
+        guard !key.isRepeat, let character = layout.character(for: key.keyCode) else { return }
+
+        // `/` switches to search, with text collected for this app.
+        if character == "/", key.modifiers.isEmpty {
+            overlay.hide()
+            let app = NSRunningApplication(processIdentifier: session.pid)
+            return startDiscovery(.search, pid: session.pid, appName: app?.localizedName ?? "app")
+        }
+
+        guard generator.alphabet.contains(character) else { return }
+        switch session.matcher.type(character) {
+        case .matched(let index):
+            // Modifiers held on the last letter pick the action, e.g. ⇧ for right-click.
+            act(ClickAction.forConfirm(modifiers: key.modifiers), on: session.elements[index], pid: session.pid)
+        case .narrowed:
+            state = .labels(session)
+            overlay.update(typed: session.matcher.typed)
+        case .rejected:
+            NSSound.beep()
+        }
+    }
+
+    private func processSearch(_ key: KeyInput, in session: inout SearchSession) {
+        if key.keyCode == KeyCode.escape { return dismiss(reason: "escape") }
+        if key.keyCode == KeyCode.space, key.modifiers == [.maskCommand, .maskShift] { return toggle() }
+        let modifiers = key.modifiers
+
+        switch key.keyCode {
+        case KeyCode.returnKey, KeyCode.keypadEnter:
+            guard let target = session.focused else { return NSSound.beep() }
+            return act(ClickAction.forConfirm(modifiers: modifiers), on: target, pid: session.pid)
+        case KeyCode.tab:
+            return moveFocus(modifiers.contains(.maskShift) ? -1 : 1, in: &session)
+        case KeyCode.downArrow:
+            return moveFocus(1, in: &session)
+        case KeyCode.upArrow:
+            return moveFocus(-1, in: &session)
+        case KeyCode.delete:
+            if modifiers.contains(.maskCommand) || modifiers.contains(.maskAlternate) {
+                session.query = ""
+            } else if !session.query.isEmpty {
+                session.query.removeLast()
+            }
+            return queryChanged(&session)
+        case KeyCode.space where modifiers.isEmpty:
+            session.query.append(" ")
+            return queryChanged(&session)
+        default:
+            break
+        }
+
+        guard let character = layout.character(for: key.keyCode) else { return }
+
+        if modifiers == [.maskControl] {
+            if character == "n" { moveFocus(1, in: &session) }
+            if character == "p" { moveFocus(-1, in: &session) }
+            return
+        }
+
+        if modifiers == [.maskShift] {
+            // Shift+letters type a label to jump focus to that match.
+            if generator.alphabet.contains(character) {
+                return jump(character, in: &session)
+            }
+            // Other shifted keys type their shifted character; `?` toggles the inspector.
+            guard let shifted = layout.shiftedCharacter(for: key.keyCode) else { return }
+            if shifted == "?" {
+                session.inspecting.toggle()
+                state = .search(session)
+                return updateInspector(session)
+            }
+            session.query.append(shifted)
+            return queryChanged(&session)
+        }
+
+        guard modifiers.isEmpty, !key.isRepeat || session.query.count > 0 else { return }
+        session.query.append(character)
+        queryChanged(&session)
+    }
+
+    private func queryChanged(_ session: inout SearchSession) {
+        recompute(&session)
+        state = .search(session)
+    }
+
+    private func moveFocus(_ step: Int, in session: inout SearchSession) {
+        guard !session.results.isEmpty else { return NSSound.beep() }
+        let count = session.results.count
+        session.focus = ((session.focus + step) % count + count) % count
+        session.jump = LabelMatcher(labels: session.jump.labels)
+        state = .search(session)
+        renderFocus(session)
+    }
+
+    private func jump(_ character: Character, in session: inout SearchSession) {
+        switch session.jump.type(character) {
+        case .matched(let position):
+            session.focus = position
+            session.jump = LabelMatcher(labels: session.jump.labels)
+            overlay.update(typed: "")
+            state = .search(session)
+            renderFocus(session)
+        case .narrowed:
+            state = .search(session)
+            overlay.update(typed: session.jump.typed)
+        case .rejected:
+            NSSound.beep()
+        }
+    }
+
+    // MARK: Search rendering
+
+    private func recompute(_ session: inout SearchSession) {
+        let trimmed = session.query.trimmingCharacters(in: .whitespaces)
+        let all = trimmed == "*" || trimmed == ";"
+        let matches = all ? Array(session.elements.indices) : session.index.search(session.query)
+        session.results = Array(matches.prefix(Self.maxResults))
+        session.focus = 0
+        let labels = generator.labels(count: session.results.count)
+        session.jump = LabelMatcher(labels: labels)
+
+        overlay.show(
+            zip(labels, session.results).map { OverlayController.Item(label: $0, axFrame: session.elements[$1].frame) })
+        renderFocus(session)
+    }
+
+    private func renderFocus(_ session: SearchSession) {
+        overlay.setFocus(session.focused?.frame)
+        pillModel.query = session.query
+        pillModel.matchCount = session.results.count
+        pillModel.focusedName = session.focused.map(Self.describe)
+        pill.refit()
+        updateInspector(session)
+    }
+
+    private func showPill(for session: SearchSession) {
+        guard let space = CoordinateSpace.current() else { return }
+        let top: CGPoint
+        if let window = session.windowFrame {
+            let cocoa = space.cocoaRect(fromAX: window)
+            top = CGPoint(x: cocoa.midX, y: cocoa.maxY - 44)
+        } else if let screen = NSScreen.main {
+            top = CGPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.maxY - 80)
+        } else {
+            return
+        }
+        pill.show(topCenter: top)
+    }
+
+    private func updateInspector(_ session: SearchSession) {
+        guard session.inspecting, let target = session.focused, let space = CoordinateSpace.current() else {
+            inspector.hide()
+            return
+        }
+        inspectorModel.rows = Self.inspectorRows(for: target)
+        let cocoa = space.cocoaRect(fromAX: target.frame)
+        inspector.show(topCenter: CGPoint(x: cocoa.midX, y: cocoa.minY - 10))
+    }
+
+    // MARK: Acting
+
+    private func act(_ action: ClickAction, on target: UIElementSnapshot, pid: pid_t) {
+        dismiss(reason: action.rawValue)
+        Log.modes.info("\(action.rawValue, privacy: .public): \(target.role, privacy: .public)")
+        let method = clicker.perform(action, on: target, pid: pid)
+
+        // Return again soon after a mouse click makes it a double-click.
+        if action == .click, method == .mouse {
+            let interval = Duration.milliseconds(Int(min(NSEvent.doubleClickInterval, 0.5) * 1000))
+            pendingDouble = (target, pid, ContinuousClock.now + interval)
+            keyTap.arm(keyCode: KeyCode.returnKey, for: interval)
+        }
+    }
+
+    private func handleArmed(_ key: KeyInput) {
+        guard let pending = pendingDouble else { return }
+        pendingDouble = nil
+        guard key.keyCode == KeyCode.returnKey, ContinuousClock.now < pending.deadline else { return }
+        Log.modes.info("doubleClick: \(pending.target.role, privacy: .public)")
+        clicker.perform(.doubleClick, on: pending.target, pid: pending.pid)
+    }
+
+    func dismiss(reason: String) {
+        if case .discovering(_, let task, _) = state { task.cancel() }
+        guard !isIdle else { return }
+        overlay.hide()
+        pill.hide()
+        inspector.hide()
+        keyTap.isCapturing = false
+        state = .idle
+        Log.modes.debug("Mode ended: \(reason, privacy: .public)")
+    }
+
+    // MARK: Helpers
+
+    static func searchIndex(for elements: [UIElementSnapshot]) -> SearchIndex {
+        let cursor = CGEvent(source: nil)?.location ?? .zero
+        let fields = elements.map { element -> [SearchIndex.Field] in
+            let text = element.text
+            let weighted: [(String?, Double)] = [
+                (text.title, 1.0), (text.description, 0.9), (text.content, 0.85), (text.placeholder, 0.8),
+                (text.help, 0.6), (text.roleDescription, 0.5), (text.identifier, 0.4),
+            ]
+            return weighted.compactMap { value, weight in value.map { SearchIndex.Field($0, weight: weight) } }
+        }
+        // Ties go to elements nearer the pointer.
+        let distances = elements.map { element -> Double in
+            let center = element.frame.center
+            return Double(hypot(center.x - cursor.x, center.y - cursor.y))
+        }
+        return SearchIndex(fields: fields, tieBreakers: distances)
+    }
+
+    static func describe(_ element: UIElementSnapshot) -> String {
+        let kind = element.text.roleDescription ?? element.role.replacingOccurrences(of: "AX", with: "")
+        guard let name = element.text.displayName else { return kind }
+        return "\(name) · \(kind)"
+    }
+
+    static func inspectorRows(for element: UIElementSnapshot) -> [InspectorModel.Row] {
+        let text = element.text
+        let frame = element.frame
+        var rows: [InspectorModel.Row] = [
+            .init("Role", [element.role, element.subrole].compactMap { $0 }.joined(separator: " · "))
+        ]
+        let optional: [(String, String?)] = [
+            ("Title", text.title), ("Description", text.description), ("Text", text.content),
+            ("Placeholder", text.placeholder), ("Help", text.help), ("Kind", text.roleDescription),
+            ("Identifier", text.identifier),
+        ]
+        rows += optional.compactMap { name, value in value.map { .init(name, $0) } }
+        rows.append(.init("Frame", "\(Int(frame.minX)), \(Int(frame.minY))  \(Int(frame.width))×\(Int(frame.height))"))
+        rows.append(.init("Click", element.canPress ? "accessibility press" : "mouse click"))
+        return rows
+    }
+
+    /// The union of all screens in AX coordinates.
+    static func visibleArea() -> CGRect? {
+        guard let space = CoordinateSpace.current() else { return nil }
+        return NSScreen.screens.map { space.axRect(fromCocoa: $0.frame) }.reduce(CGRect.null) { $0.union($1) }
+    }
+
+    static func ms(_ duration: Duration) -> String {
+        let (seconds, attoseconds) = duration.components
+        let total = Double(seconds) * 1000 + Double(attoseconds) / 1e15
+        return String(format: "%.1f", total)
+    }
+}

@@ -1,28 +1,70 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import CoreGraphics
+import Foundation
+
+/// Text that describes an element, for search (PLAN.md §4.5) and the inspector (F4).
+/// Only collected when a mode asks for it; label mode skips it to stay fast.
+public struct ElementText: Sendable, Equatable {
+    public var title: String?
+    public var description: String?
+    public var help: String?
+    public var placeholder: String?
+    public var identifier: String?
+    public var roleDescription: String?
+    /// Text of static labels inside the element (e.g. a row's cells), joined with spaces.
+    public var content: String?
+
+    public init(
+        title: String? = nil, description: String? = nil, help: String? = nil, placeholder: String? = nil,
+        identifier: String? = nil, roleDescription: String? = nil, content: String? = nil
+    ) {
+        self.title = title
+        self.description = description
+        self.help = help
+        self.placeholder = placeholder
+        self.identifier = identifier
+        self.roleDescription = roleDescription
+        self.content = content
+    }
+
+    /// The best short name for the element.
+    public var displayName: String? {
+        title ?? description ?? content ?? placeholder ?? help
+    }
+
+    /// Appends descendant text, capped so a huge row can't bloat the index.
+    mutating func appendContent(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let joined = content.map { $0 + " " + trimmed } ?? trimmed
+        content = String(joined.prefix(160))
+    }
+}
 
 /// What discovery learned about one actionable element, captured once per activation.
 public struct UIElementSnapshot: Sendable {
     public let element: AXElement
     public let role: String
     public let subrole: String?
-    /// Title or description, for logs now and search in Phase 2.
-    public let title: String?
+    public internal(set) var text: ElementText
     /// Global AX / Quartz coordinates (top-left origin), already clipped to what's visible.
     public let frame: CGRect
     /// Whether `AXPress` is expected to work, so clicking needn't move the mouse.
     public let canPress: Bool
     public let depth: Int
 
+    /// Title or description, for logs.
+    public var title: String? { text.displayName }
+
     public init(
-        element: AXElement, role: String, subrole: String?, title: String?, frame: CGRect,
+        element: AXElement, role: String, subrole: String?, text: ElementText = ElementText(), frame: CGRect,
         canPress: Bool, depth: Int
     ) {
         self.element = element
         self.role = role
         self.subrole = subrole
-        self.title = title
+        self.text = text
         self.frame = frame
         self.canPress = canPress
         self.depth = depth

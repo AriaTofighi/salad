@@ -25,7 +25,11 @@ public final class OverlayController {
 
     private var panels: [(screen: NSScreen, panel: NSPanel)] = []
     private var labels: [(item: Item, layer: CALayer, text: CATextLayer)] = []
+    private var focusRing: CALayer?
     private var screenObserver: NSObjectProtocol?
+
+    /// Colour of the ring around the focused target in search mode.
+    public var focusColor = NSColor.systemGreen
 
     public init() {
         screenObserver = NotificationCenter.default.addObserver(
@@ -35,17 +39,19 @@ public final class OverlayController {
         }
     }
 
-    public var isVisible: Bool { !labels.isEmpty }
+    public private(set) var isVisible = false
 
-    /// Shows labels for `items`. Returns `false` if there's no screen to draw on.
+    /// Shows labels for `items`, replacing any shown now. Returns `false` if there's no screen
+    /// to draw on. Replacing doesn't hide the panels, so search can redraw on every keystroke
+    /// without flicker.
     @discardableResult
     public func show(_ items: [Item]) -> Bool {
-        hide()
         guard let space = CoordinateSpace.current() else { return false }
         if panels.count != NSScreen.screens.count { rebuildPanels() }
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        removeLabels()
         for item in items {
             let cocoa = space.cocoaRect(fromAX: item.axFrame)
             // The label's top-left sits on the element's top-left corner.
@@ -65,8 +71,37 @@ public final class OverlayController {
         }
         CATransaction.commit()
 
-        for (_, panel) in panels { panel.orderFrontRegardless() }
+        if !isVisible {
+            for (_, panel) in panels { panel.orderFrontRegardless() }
+            isVisible = true
+        }
         return true
+    }
+
+    /// Draws a ring around `axFrame` (or removes it for `nil`).
+    public func setFocus(_ axFrame: CGRect?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        focusRing?.removeFromSuperlayer()
+        focusRing = nil
+
+        guard let axFrame, let space = CoordinateSpace.current() else { return }
+        let cocoa = space.cocoaRect(fromAX: axFrame).insetBy(dx: -3, dy: -3)
+        guard let host = panelIndex(containing: cocoa.center), let root = panels[host].panel.contentView?.layer
+        else { return }
+        let screen = panels[host].screen
+
+        let ring = CALayer()
+        ring.frame = cocoa.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
+        ring.borderColor = focusColor.cgColor
+        ring.borderWidth = 2.5
+        ring.cornerRadius = 5
+        ring.backgroundColor = focusColor.withAlphaComponent(0.08).cgColor
+        ring.contentsScale = screen.backingScaleFactor
+        // Under the labels, so the focused element's own label stays readable.
+        root.insertSublayer(ring, at: 0)
+        focusRing = ring
     }
 
     /// Hides labels that don't start with `typed`, and dims the typed letters on the rest.
@@ -84,10 +119,17 @@ public final class OverlayController {
     public func hide() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for (_, layer, _) in labels { layer.removeFromSuperlayer() }
+        removeLabels()
+        focusRing?.removeFromSuperlayer()
+        focusRing = nil
         CATransaction.commit()
-        labels.removeAll()
         for (_, panel) in panels { panel.orderOut(nil) }
+        isVisible = false
+    }
+
+    private func removeLabels() {
+        for (_, layer, _) in labels { layer.removeFromSuperlayer() }
+        labels.removeAll()
     }
 
     // MARK: Building

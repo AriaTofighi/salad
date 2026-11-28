@@ -13,6 +13,8 @@ import SaladKit
 @MainActor
 public final class KeyboardLayout {
     public private(set) var characters: [CGKeyCode: Character] = [:]
+    /// What each key types with Shift held, e.g. `*` and `?` on US layouts.
+    public private(set) var shiftedCharacters: [CGKeyCode: Character] = [:]
     private var observer: NSObjectProtocol?
 
     public init() {
@@ -30,31 +32,44 @@ public final class KeyboardLayout {
         characters[keyCode]
     }
 
+    /// The character a key types with Shift held, if it's a single printable one.
+    public func shiftedCharacter(for keyCode: CGKeyCode) -> Character? {
+        shiftedCharacters[keyCode]
+    }
+
     public func rebuild() {
         guard let layout = Self.currentLayoutData() else {
             Log.input.warning("No Unicode keyboard layout data; falling back to US QWERTY")
             characters = Self.usQWERTY
+            shiftedCharacters = [:]
             return
         }
+        characters = Self.translate(layout, modifierState: 0, lowercase: true)
+        // UCKeyTranslate takes Carbon modifier bits shifted right by 8.
+        shiftedCharacters = Self.translate(layout, modifierState: UInt32((shiftKey >> 8) & 0xFF), lowercase: false)
+    }
+
+    private static func translate(_ layout: Data, modifierState: UInt32, lowercase: Bool) -> [CGKeyCode: Character] {
         var table: [CGKeyCode: Character] = [:]
         layout.withUnsafeBytes { raw in
             guard let base = raw.baseAddress else { return }
             let keyboardLayout = base.assumingMemoryBound(to: UCKeyboardLayout.self)
-            for code in Self.typingKeyCodes {
+            for code in typingKeyCodes {
                 var deadKeys: UInt32 = 0
                 var length = 0
                 var chars = [UniChar](repeating: 0, count: 4)
                 let status = UCKeyTranslate(
-                    keyboardLayout, UInt16(code), UInt16(kUCKeyActionDown), 0, UInt32(LMGetKbdType()),
+                    keyboardLayout, UInt16(code), UInt16(kUCKeyActionDown), modifierState, UInt32(LMGetKbdType()),
                     OptionBits(1 << kUCKeyTranslateNoDeadKeysBit), &deadKeys, chars.count, &length, &chars)
-                guard status == noErr, length == 1,
-                    let char = String(utf16CodeUnits: chars, count: length).lowercased().first,
+                guard status == noErr, length == 1 else { continue }
+                let string = String(utf16CodeUnits: chars, count: length)
+                guard let char = (lowercase ? string.lowercased() : string).first,
                     !char.isWhitespace, !char.isNewline
                 else { continue }
                 table[code] = char
             }
         }
-        characters = table
+        return table
     }
 
     private static func currentLayoutData() -> Data? {

@@ -12,11 +12,31 @@ public struct SwallowState: Sendable {
     public var isCapturing = false
     public private(set) var swallowedDowns: Set<CGKeyCode> = []
 
+    /// One key that is captured even while idle, until a deadline (uptime nanoseconds).
+    /// Used for "press Return again to double-click" right after a mode has ended.
+    public private(set) var armed: (keyCode: CGKeyCode, deadline: UInt64)?
+
     public init() {}
 
+    public mutating func arm(keyCode: CGKeyCode, until deadline: UInt64) {
+        armed = (keyCode, deadline)
+    }
+
+    public mutating func disarm() {
+        armed = nil
+    }
+
+    /// - Parameter now: Uptime in nanoseconds, compared against an armed key's deadline.
     /// - Returns: `true` if the event must be swallowed.
-    public mutating func shouldSwallow(keyCode: CGKeyCode, isDown: Bool) -> Bool {
+    public mutating func shouldSwallow(keyCode: CGKeyCode, isDown: Bool, now: UInt64 = 0) -> Bool {
         if isDown {
+            if !isCapturing, let armed {
+                // Any key press ends the armed window; only the armed key is captured.
+                self.armed = nil
+                guard armed.keyCode == keyCode, now < armed.deadline else { return false }
+                swallowedDowns.insert(keyCode)
+                return true
+            }
             guard isCapturing else { return false }
             swallowedDowns.insert(keyCode)
             return true

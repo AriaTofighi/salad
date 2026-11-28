@@ -63,4 +63,35 @@ struct SwallowStateTests {
         let r12 = state.shouldSwallow(keyCode: 2, isDown: false)
         #expect(!r12)
     }
+
+    @Test("an armed key is captured once while idle, before its deadline")
+    func armedKey() {
+        var state = SwallowState()
+        state.arm(keyCode: 36, until: 1_000)
+        let down = state.shouldSwallow(keyCode: 36, isDown: true, now: 500)
+        let up = state.shouldSwallow(keyCode: 36, isDown: false, now: 600)
+        let again = state.shouldSwallow(keyCode: 36, isDown: true, now: 700)
+        #expect(down)
+        #expect(up)
+        #expect(!again)  // used up
+    }
+
+    @Test("an armed key past its deadline goes to the app")
+    func armedExpired() {
+        var state = SwallowState()
+        state.arm(keyCode: 36, until: 1_000)
+        let down = state.shouldSwallow(keyCode: 36, isDown: true, now: 2_000)
+        #expect(!down)
+        #expect(state.armed == nil)
+    }
+
+    @Test("pressing any other key cancels the armed key")
+    func otherKeyDisarms() {
+        var state = SwallowState()
+        state.arm(keyCode: 36, until: 1_000)
+        let other = state.shouldSwallow(keyCode: 0, isDown: true, now: 100)
+        let armedLater = state.shouldSwallow(keyCode: 36, isDown: true, now: 200)
+        #expect(!other)
+        #expect(!armedLater)
+    }
 }

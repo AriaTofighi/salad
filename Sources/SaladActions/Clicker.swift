@@ -6,8 +6,14 @@ import Foundation
 import SaladAX
 import SaladKit
 
-/// Clicks elements (PLAN.md §4.7). Phase 1 does left clicks; the full action set is Phase 2.
+/// Performs actions on elements (PLAN.md §4.7).
 public final class Clicker: Sendable {
+    /// How an action was carried out. Only a mouse click can be turned into a double-click.
+    public enum Method: Sendable {
+        case accessibility
+        case mouse
+    }
+
     private let pool: AXWorkerPool
 
     /// Put the cursor back where it was after a synthetic click.
@@ -18,12 +24,43 @@ public final class Clicker: Sendable {
         self.restoresCursor = restoresCursor
     }
 
-    /// Clicks `target` without waiting for the app to finish handling it.
-    ///
-    /// `AXPress` is tried first where it fits (no cursor movement). It's fired on the app's
-    /// action queue and never awaited, because a press that opens a menu can block until the
-    /// menu closes. If the press fails, Salad falls back to a synthetic mouse click.
-    public func click(_ target: UIElementSnapshot, pid: pid_t) {
+    /// Performs `action` on `target` without waiting for the app to handle it.
+    @discardableResult
+    public func perform(_ action: ClickAction, on target: UIElementSnapshot, pid: pid_t) -> Method {
+        let point = target.frame.center
+        switch action {
+        case .click:
+            return click(target, pid: pid)
+        case .doubleClick:
+            // The first click already happened; this sends the second one of the pair.
+            Self.mouse(at: point, button: .left, clickState: 2, flags: [], restore: restoresCursor)
+            return .mouse
+        case .rightClick:
+            Self.mouse(at: point, button: .right, clickState: 1, flags: [], restore: restoresCursor)
+            return .mouse
+        case .commandClick:
+            Self.mouse(at: point, button: .left, clickState: 1, flags: .maskCommand, restore: restoresCursor)
+            return .mouse
+        case .hover:
+            Self.move(to: point)
+            return .mouse
+        case .focus:
+            let element = target.element
+            let role = target.role
+            pool.perform(pid: pid) {
+                let status = element.set("AXFocused", to: kCFBooleanTrue)
+                if status != .success {
+                    Log.actions.info("Couldn't focus \(role, privacy: .public) (\(status.rawValue, privacy: .public))")
+                }
+            }
+            return .accessibility
+        }
+    }
+
+    /// A left click. `AXPress` is tried first where it fits (no cursor movement). It's fired on
+    /// the app's action queue and never awaited, because a press that opens a menu can block
+    /// until the menu closes. If the press fails, Salad falls back to a synthetic mouse click.
+    private func click(_ target: UIElementSnapshot, pid: pid_t) -> Method {
         let point = target.frame.center
         let restore = restoresCursor
         let role = target.role
@@ -36,9 +73,11 @@ public final class Clicker: Sendable {
                 Log.actions.info(
                     "AXPress failed (\(status.rawValue, privacy: .public)) on \(role, privacy: .public); clicking instead"
                 )
-                DispatchQueue.main.async { Self.mouseClick(at: point, restoreCursor: restore) }
+                DispatchQueue.main.async {
+                    Self.mouse(at: point, button: .left, clickState: 1, flags: [], restore: restore)
+                }
             }
-            return
+            return .accessibility
         }
 
         if role == "AXTextField" || role == "AXTextArea" || role == "AXComboBox" {
@@ -47,28 +86,55 @@ public final class Clicker: Sendable {
                 element.set("AXFocused", to: kCFBooleanTrue)
             }
         }
-        Self.mouseClick(at: point, restoreCursor: restore)
+        Self.mouse(at: point, button: .left, clickState: 1, flags: [], restore: restore)
+        return .mouse
     }
 
-    /// Posts a left click at `point` (global AX / Quartz coordinates, which `CGEvent` uses too).
-    public static func mouseClick(at point: CGPoint, restoreCursor: Bool) {
+    // MARK: Synthetic events
+
+    /// Posts a click at `point` (global AX / Quartz coordinates, which `CGEvent` uses too).
+    /// `clickState` 2 makes it the second click of a double-click.
+    public static func mouse(
+        at point: CGPoint, button: CGMouseButton, clickState: Int64, flags: CGEventFlags, restore: Bool
+    ) {
         let original = CGEvent(source: nil)?.location
         let source = CGEventSource(stateID: .hidSystemState)
+        let (down, up): (CGEventType, CGEventType) =
+            button == .right ? (.rightMouseDown, .rightMouseUp) : (.leftMouseDown, .leftMouseUp)
 
-        for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+        if let move = CGEvent(
+            mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: button)
+        {
+            move.flags = []
+            move.post(tap: .cghidEventTap)
+        }
+        for type in [down, up] {
             guard
                 let event = CGEvent(
-                    mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+                    mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button)
             else { continue }
-            // Typed label letters must not turn this into a modified click.
-            event.flags = []
+            event.setIntegerValueField(.mouseEventClickState, value: clickState)
+            // Only the modifiers asked for: typed label letters must not leak in.
+            event.flags = flags
             event.post(tap: .cghidEventTap)
         }
 
-        guard restoreCursor, let original else { return }
+        guard restore, let original else { return }
         // Some apps read the cursor position after the event arrives; wait before moving it back.
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(40)) {
             CGWarpMouseCursorPosition(original)
+        }
+    }
+
+    /// Moves the pointer to `point` and leaves it there.
+    public static func move(to point: CGPoint) {
+        CGWarpMouseCursorPosition(point)
+        let source = CGEventSource(stateID: .hidSystemState)
+        if let move = CGEvent(
+            mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)
+        {
+            move.flags = []
+            move.post(tap: .cghidEventTap)
         }
     }
 }

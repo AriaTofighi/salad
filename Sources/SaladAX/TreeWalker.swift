@@ -23,15 +23,23 @@ public enum TreeWalker {
     /// Smallest visible area (in points) worth a label.
     private static let minimumVisibleSide: CGFloat = 4
 
+    /// Extra attributes read only for labelled elements when text is collected.
+    private static let textBatch = ["AXHelp", "AXPlaceholderValue", "AXIdentifier", "AXRoleDescription"]
+
     /// - Parameters:
     ///   - root: A window, sheet or open menu.
     ///   - clip: The visible area in AX coordinates, usually the union of all screens.
-    public static func walk(root: AXElement, clip: CGRect, limits: Limits = Limits(), into result: inout Result) {
-        // `insideLabel`: an ancestor already got a label (e.g. a sidebar row). Probed roles
-        // (text, images, groups) inside it are part of that control, not separate targets.
-        var stack: [(element: AXElement, depth: Int, clip: CGRect, insideLabel: Bool)] = [(root, 0, clip, false)]
+    ///   - collectText: Also read help, placeholder, identifier and inner text (for search).
+    public static func walk(
+        root: AXElement, clip: CGRect, collectText: Bool = false, limits: Limits = Limits(),
+        into result: inout Result
+    ) {
+        // `owner`: index in `result.elements` of the nearest labelled ancestor (e.g. a sidebar
+        // row). Probed roles (text, images, groups) inside it are part of that control, not
+        // separate targets, and their text describes it.
+        var stack: [(element: AXElement, depth: Int, clip: CGRect, owner: Int?)] = [(root, 0, clip, nil)]
 
-        while let (element, depth, parentClip, insideLabel) = stack.popLast() {
+        while let (element, depth, parentClip, owner) = stack.popLast() {
             guard result.nodesVisited < limits.maxNodes else {
                 result.hitNodeLimit = true
                 return
@@ -42,7 +50,8 @@ public enum TreeWalker {
             guard let role = values[0] as? String else { continue }
             let subrole = values[1] as? String
             let frame = frameFrom(position: values[2], size: values[3])
-            let title = nonEmpty(values[4] as? String) ?? nonEmpty(values[5] as? String)
+            let title = nonEmpty(values[4] as? String)
+            let description = nonEmpty(values[5] as? String)
             let enabled = (values[6] as? Bool) ?? true
 
             // Prune subtrees that are entirely off screen or scrolled out of view. A missing or
@@ -51,18 +60,36 @@ public enum TreeWalker {
             if let frame, !frame.isEmpty, !frame.intersects(parentClip) { continue }
             if role == "AXMenu", frame?.isEmpty ?? true { continue }
 
+            // Text inside a labelled control describes that control.
+            if collectText, let owner, role == "AXStaticText" {
+                if let words = title ?? description ?? nonEmpty(element.string("AXValue")) {
+                    result.elements[owner].text.appendContent(words)
+                }
+            }
+
             let visible = frame.map { $0.intersection(parentClip) }
             let isProbed = Actionability.probedRoles.contains(role)
-            var labelled = false
-            if enabled, !(isProbed && insideLabel), let visible, !visible.isNull,
+            var labelledIndex: Int?
+            if enabled, !(isProbed && owner != nil), let visible, !visible.isNull,
                 visible.width >= minimumVisibleSide, visible.height >= minimumVisibleSide
             {
                 let actions: [String]? = isProbed ? element.actionNames() : nil
                 if Actionability.isActionable(role: role, actions: actions) {
-                    labelled = true
+                    var text = ElementText(title: title, description: description)
+                    if collectText {
+                        let extra = element.values(textBatch)
+                        text.help = nonEmpty(extra[0] as? String)
+                        text.placeholder = nonEmpty(extra[1] as? String)
+                        text.identifier = nonEmpty(extra[2] as? String)
+                        text.roleDescription = nonEmpty(extra[3] as? String)
+                        if role == "AXStaticText", title == nil, description == nil {
+                            text.content = nonEmpty(element.string("AXValue")).map { String($0.prefix(160)) }
+                        }
+                    }
+                    labelledIndex = result.elements.count
                     result.elements.append(
                         UIElementSnapshot(
-                            element: element, role: role, subrole: subrole, title: title, frame: visible,
+                            element: element, role: role, subrole: subrole, text: text, frame: visible,
                             canPress: Actionability.prefersPress(role: role, actions: actions), depth: depth))
                 }
             }
@@ -78,7 +105,7 @@ public enum TreeWalker {
 
             // Push in reverse so children are visited in their natural order.
             for child in children(of: element, role: role).reversed() {
-                stack.append((child, depth + 1, childClip, insideLabel || labelled))
+                stack.append((child, depth + 1, childClip, labelledIndex ?? owner))
             }
         }
     }

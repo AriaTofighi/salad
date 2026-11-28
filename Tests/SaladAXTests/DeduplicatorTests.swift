@@ -13,7 +13,7 @@ struct DeduplicatorTests {
 
     func item(_ frame: CGRect, press: Bool = true, depth: Int = 0, role: String = "AXButton") -> UIElementSnapshot {
         UIElementSnapshot(
-            element: dummy, role: role, subrole: nil, title: nil, frame: frame, canPress: press, depth: depth)
+            element: dummy, role: role, subrole: nil, frame: frame, canPress: press, depth: depth)
     }
 
     @Test("nearly identical frames collapse to one, preferring the pressable element")

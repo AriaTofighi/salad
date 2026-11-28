@@ -4,7 +4,7 @@
 
 Free and open source (GPL-3.0). No trial, no license key, no telemetry.
 
-> **Status: pre-alpha (Phase 3).** Press ⇧⌘Space and labels appear on the controls of the app in front of you: type a label to click it. Press `/` to search controls by their text, or Space to scroll with the keyboard. Browser page content, settings and Mission Control arrive in later phases. See [PLAN.md](PLAN.md) for the full roadmap.
+> **Status: pre-alpha (Phase 4).** Press ⇧⌘Space and labels appear on the controls of the app in front of you, including web pages in Chrome and Safari and Electron apps like VS Code: type a label to click it. Press `/` to search controls by their text, or Space to scroll with the keyboard. Settings and Mission Control arrive in later phases. See [PLAN.md](PLAN.md) for the full roadmap.
 
 ## Keys
 

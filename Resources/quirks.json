@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "apps": {
+    "com.google.Chrome.app.*": {
+      "manualAccessibility": true,
+      "note": "Chrome web app windows (PWAs) run in Chrome's engine."
+    },
+    "org.mozilla.firefox": {
+      "manualAccessibility": false,
+      "enhancedUserInterface": true,
+      "note": "Unverified starting guess, please confirm in a compatibility report: firefox turns on its accessibility tree for assistive apps through AXEnhancedUserInterface."
+    },
+    "com.tinyspeck.slackmacgap": {
+      "detection": "exhaustive",
+      "note": "Unverified starting guess, please confirm in a compatibility report: many Slack controls are clickable elements without a control role."
+    },
+    "com.hnc.Discord": {
+      "detection": "exhaustive",
+      "note": "Unverified starting guess, please confirm in a compatibility report: discord's server and channel lists are clickable elements without a control role."
+    },
+    "notion.id": {
+      "detection": "exhaustive",
+      "note": "Unverified starting guess, please confirm in a compatibility report: notion's sidebar and blocks are clickable elements without a control role."
+    },
+    "com.superhuman.electron": {
+      "detection": "exhaustive",
+      "note": "Unverified starting guess, please confirm in a compatibility report: superhuman's message list rows are clickable elements without a control role."
+    }
+  }
+}

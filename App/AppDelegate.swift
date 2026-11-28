@@ -14,6 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let permission = AccessibilityPermission()
     private let pool = AXWorkerPool()
     private lazy var discovery = ElementDiscovery(pool: pool)
+    private let profiles = AppProfiles.loadBundled()
+    private lazy var enabler = AccessibilityEnabler(pool: pool)
+    private var workspaceObservers: [NSObjectProtocol] = []
 
     private var keyTap: KeyTap?
     private var modes: ModeController?
@@ -61,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         permission.stopMonitoring()
+        enabler.restoreAll()
     }
 
     // MARK: Input and modes
@@ -79,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         modes = ModeController(
             keyTap: tap, layout: KeyboardLayout(), discovery: discovery, overlay: OverlayController(),
             clicker: Clicker(pool: pool), scrollFinder: ScrollAreaFinder(pool: pool), scroller: Scroller(pool: pool),
+            profiles: profiles, enabler: enabler,
             canStart: { [weak self] in self?.ensureReady() ?? false })
 
         let registered = HotKeyCenter.shared.register(.shiftCommandSpace) { [weak self] in
@@ -89,8 +94,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Switches on Chromium and Electron apps' accessibility as soon as they become active, so
+    /// the first hotkey press there already finds everything (PLAN.md §4.3, "Warm-up").
+    private func startWarmUp() {
+        guard workspaceObservers.isEmpty else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        workspaceObservers.append(
+            center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) {
+                [weak self] note in
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                MainActor.assumeIsolated { if let app { self?.warmUp(app) } }
+            })
+        workspaceObservers.append(
+            center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) {
+                [weak self] note in
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                MainActor.assumeIsolated {
+                    guard let self, let pid = app?.processIdentifier else { return }
+                    self.enabler.forget(pid: pid)
+                    self.pool.forget(pid: pid)
+                }
+            })
+        // Chromium browsers can take over a second to build their tree the first time, so start
+        // them now. Other apps are warmed up when they become active: an app with accessibility
+        // on keeps its tree up to date, which costs a little CPU, so it's only done for apps in use.
+        if let front = NSWorkspace.shared.frontmostApplication { warmUp(front) }
+        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+            if profiles.profile(for: app).engine == .chromium { warmUp(app) }
+        }
+    }
+
+    private func warmUp(_ app: NSRunningApplication) {
+        guard permission.isGranted, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        enabler.prepare(pid: app.processIdentifier, profile: profiles.profile(for: app))
+    }
+
     /// Starts the key tap once Accessibility access exists.
     private func startInput() {
+        startWarmUp()
         guard let keyTap, !keyTap.isRunning else { return }
         if !keyTap.start() {
             // Trusted but no tap: usually a stale permission entry from an older signature.

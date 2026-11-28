@@ -40,7 +40,7 @@ enum Benchmark {
             let windows = root.elements("AXWindows")
             out.append("windows: \(windows.count), focused: \(root.element("AXFocusedWindow") != nil)")
             func visit(_ e: AXElement, _ depth: Int) {
-                guard depth <= 6, out.count < 120 else { return }
+                guard depth <= 16, out.count < 400 else { return }
                 let v = e.values(["AXRole", "AXSubrole", "AXTitle", "AXPosition", "AXSize"])
                 let frame = AXDecode.size(v[4]).map { "\(Int($0.width))x\(Int($0.height))" } ?? "-"
                 let kids = e.elements("AXChildren")
@@ -63,19 +63,40 @@ enum Benchmark {
             return
         }
         guard let area = ModeController.visibleArea() else { return }
+        let enabler = AccessibilityEnabler(pool: pool)
+        defer { enabler.restoreAll() }
 
         for bundleID in bundleIDs {
             guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else {
                 log.error("bench \(bundleID, privacy: .public): not running")
                 continue
             }
+            // Chromium and Electron apps need their accessibility switched on, as the app does
+            // when they become active.
+            let profile = AppProfiles.loadBundled().profile(for: app)
+            if enabler.prepare(pid: app.processIdentifier, profile: profile) {
+                try? await Task.sleep(for: .seconds(1.5))
+            }
+            log.notice(
+                "bench \(bundleID, privacy: .public): engine \(profile.engine.rawValue, privacy: .public), detection \(profile.detection.rawValue, privacy: .public)"
+            )
+
             var times: [Double] = []
             var last: ElementDiscovery.Result?
             for _ in 0..<runs {
-                let result = await discovery.discover(pid: app.processIdentifier, visibleArea: area)
+                let result = await discovery.discover(
+                    pid: app.processIdentifier, visibleArea: area, webDetection: profile.detection)
                 times.append(Double(ModeController.ms(result.duration)) ?? 0)
                 last = result
             }
+            if let last, last.webAreasQueried + last.webAreasWalked > 0 {
+                let exhaustive = await discovery.discover(
+                    pid: app.processIdentifier, visibleArea: area, webDetection: .exhaustive)
+                log.notice(
+                    "bench \(bundleID, privacy: .public) web: fast query on \(last.webAreasQueried, privacy: .public) web areas (\(last.webAreasWalked, privacy: .public) walked instead); exhaustive walk finds \(exhaustive.elements.count, privacy: .public) labels from \(exhaustive.nodesVisited, privacy: .public) nodes in \(ModeController.ms(exhaustive.duration), privacy: .public) ms\(exhaustive.hitNodeLimit ? " (node limit hit)" : "", privacy: .public)"
+                )
+            }
+
             // Scroll mode finds scroll areas instead.
             let finder = ScrollAreaFinder(pool: pool)
             let scroll = await finder.find(pid: app.processIdentifier, visibleArea: area, cursor: .zero)

@@ -15,6 +15,8 @@ public final class ElementDiscovery: Sendable {
         public let scope: Scope
         /// The walked window's frame (AX coordinates), for placing panels near it.
         public let windowFrame: CGRect?
+        public let webAreasQueried: Int
+        public let webAreasWalked: Int
         public let duration: Duration
     }
 
@@ -34,13 +36,17 @@ public final class ElementDiscovery: Sendable {
     /// - Parameters:
     ///   - visibleArea: The union of all screens, in AX coordinates.
     ///   - collectText: Read the extra text search needs. Label mode leaves it off.
-    public func discover(pid: pid_t, visibleArea: CGRect, collectText: Bool = false) async -> Result {
-        await pool.run(pid: pid) {
-            Self.discoverSync(pid: pid, visibleArea: visibleArea, collectText: collectText)
+    ///   - webDetection: How to find elements in web content (from the app's profile).
+    public func discover(
+        pid: pid_t, visibleArea: CGRect, collectText: Bool = false, webDetection: DetectionMode = .fast
+    ) async -> Result {
+        let options = TreeWalker.Options(collectText: collectText, webDetection: webDetection)
+        return await pool.run(pid: pid) {
+            Self.discoverSync(pid: pid, visibleArea: visibleArea, options: options)
         }
     }
 
-    static func discoverSync(pid: pid_t, visibleArea: CGRect, collectText: Bool) -> Result {
+    static func discoverSync(pid: pid_t, visibleArea: CGRect, options: TreeWalker.Options) -> Result {
         let start = ContinuousClock.now
         let app = AXElement.application(pid: pid)
         app.setMessagingTimeout(0.15)
@@ -54,7 +60,7 @@ public final class ElementDiscovery: Sendable {
         if !menus.isEmpty {
             scope = .openMenu
             for menu in menus {
-                TreeWalker.walk(root: menu, clip: visibleArea, collectText: collectText, into: &walk)
+                TreeWalker.walk(root: menu, clip: visibleArea, options: options, into: &walk)
             }
         } else if let window = app.element("AXFocusedWindow") ?? app.element("AXMainWindow") {
             scope = .focusedWindow
@@ -62,7 +68,7 @@ public final class ElementDiscovery: Sendable {
             if let origin = AXDecode.point(frame[0]), let size = AXDecode.size(frame[1]) {
                 windowFrame = CGRect(origin: origin, size: size)
             }
-            TreeWalker.walk(root: window, clip: visibleArea, collectText: collectText, into: &walk)
+            TreeWalker.walk(root: window, clip: visibleArea, options: options, into: &walk)
         } else {
             scope = .nothing
         }
@@ -70,7 +76,8 @@ public final class ElementDiscovery: Sendable {
         let elements = Deduplicator.readingOrder(Deduplicator.deduplicate(walk.elements))
         return Result(
             pid: pid, elements: elements, nodesVisited: walk.nodesVisited, hitNodeLimit: walk.hitNodeLimit,
-            scope: scope, windowFrame: windowFrame, duration: ContinuousClock.now - start)
+            scope: scope, windowFrame: windowFrame, webAreasQueried: walk.webAreasQueried,
+            webAreasWalked: walk.webAreasWalked, duration: ContinuousClock.now - start)
     }
 
     /// Context menus show up as `AXMenu` children of the app; menu bar menus hang off the

@@ -26,11 +26,14 @@ public final class Clicker: Sendable {
 
     /// Performs `action` on `target` without waiting for the app to handle it.
     @discardableResult
-    public func perform(_ action: ClickAction, on target: UIElementSnapshot, pid: pid_t) -> Method {
+    /// - Parameter preferMouse: Click with the mouse even where `AXPress` exists (app quirk).
+    public func perform(
+        _ action: ClickAction, on target: UIElementSnapshot, pid: pid_t, preferMouse: Bool = false
+    ) -> Method {
         let point = target.frame.center
         switch action {
         case .click:
-            return click(target, pid: pid)
+            return click(target, pid: pid, preferMouse: preferMouse)
         case .doubleClick:
             // The first click already happened; this sends the second one of the pair.
             Self.mouse(at: point, button: .left, clickState: 2, flags: [], restore: restoresCursor)
@@ -60,12 +63,12 @@ public final class Clicker: Sendable {
     /// A left click. `AXPress` is tried first where it fits (no cursor movement). It's fired on
     /// the app's action queue and never awaited, because a press that opens a menu can block
     /// until the menu closes. If the press fails, Salad falls back to a synthetic mouse click.
-    private func click(_ target: UIElementSnapshot, pid: pid_t) -> Method {
+    private func click(_ target: UIElementSnapshot, pid: pid_t, preferMouse: Bool) -> Method {
         let point = target.frame.center
         let restore = restoresCursor
         let role = target.role
 
-        if target.canPress {
+        if target.canPress, !preferMouse {
             let element = target.element
             pool.perform(pid: pid) {
                 let status = element.perform("AXPress")

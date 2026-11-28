@@ -68,6 +68,9 @@ public final class ScrollAreaFinder: Sendable {
         ]
         var visited = 0
 
+        // Web pages can hold thousands of nodes; scroll containers inside them are rare enough
+        // that a smaller budget there keeps scroll mode instant.
+        var webNodes = 0
         while let (element, depth, clip) = stack.popLast(), visited < 4_000 {
             visited += 1
             let values = element.values(["AXRole", "AXPosition", "AXSize"])
@@ -90,6 +93,10 @@ public final class ScrollAreaFinder: Sendable {
             }
 
             guard depth < 40, !TreeWalker.scrollSearchLeafRoles.contains(role) else { continue }
+            if role == "AXWebArea" || webNodes > 0 {
+                webNodes += 1
+                if webNodes > 600 { continue }
+            }
             for child in element.elements("AXChildren").reversed() {
                 stack.append((child, depth + 1, childClip))
             }

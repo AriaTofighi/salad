@@ -78,6 +78,10 @@ final class ModeController {
     private let overlay: OverlayController
     private let clicker: Clicker
     private let scrollFinder: ScrollAreaFinder
+    private let profiles: AppProfiles
+    private let enabler: AccessibilityEnabler
+    /// The profile of the app the current mode works on.
+    private var profile: AppProfile?
     private let scroller: Scroller
     private lazy var scrollHint = FloatingPanel(rootView: ScrollHintView())
     private let generator = LabelGenerator()
@@ -97,7 +101,8 @@ final class ModeController {
     /// - Parameter canStart: Checks permissions; called on every activation.
     init(
         keyTap: KeyTap, layout: KeyboardLayout, discovery: ElementDiscovery, overlay: OverlayController,
-        clicker: Clicker, scrollFinder: ScrollAreaFinder, scroller: Scroller, canStart: @escaping () -> Bool
+        clicker: Clicker, scrollFinder: ScrollAreaFinder, scroller: Scroller, profiles: AppProfiles,
+        enabler: AccessibilityEnabler, canStart: @escaping () -> Bool
     ) {
         self.keyTap = keyTap
         self.layout = layout
@@ -105,6 +110,8 @@ final class ModeController {
         self.overlay = overlay
         self.clicker = clicker
         self.scrollFinder = scrollFinder
+        self.profiles = profiles
+        self.enabler = enabler
         self.scroller = scroller
         self.canStart = canStart
 
@@ -153,16 +160,28 @@ final class ModeController {
         keyTap.isCapturing = true
         let started = ContinuousClock.now
 
+        // Chromium and Electron apps build their tree only once asked. Normally that happened when
+        // the app became active; if it's happening only now, give the tree a moment to fill in.
+        let app = NSRunningApplication(processIdentifier: pid)
+        let profile = app.map { profiles.profile(for: $0) }
+        self.profile = profile
+        let justEnabled = profile.map { enabler.prepare(pid: pid, profile: $0) } ?? false
+        let warmUp: Duration = justEnabled ? .milliseconds(350) : .zero
+        let detection = profile?.detection ?? .fast
+
         let task: Task<Void, Never>
         if kind == .scroll {
             let cursor = CGEvent(source: nil)?.location ?? .zero
             task = Task { [scrollFinder] in
+                if warmUp > .zero { try? await Task.sleep(for: warmUp) }
                 let result = await scrollFinder.find(pid: pid, visibleArea: visibleArea, cursor: cursor)
                 self.presentScroll(result, appName: appName, started: started)
             }
         } else {
             task = Task { [discovery] in
-                let result = await discovery.discover(pid: pid, visibleArea: visibleArea, collectText: kind == .search)
+                if warmUp > .zero { try? await Task.sleep(for: warmUp) }
+                let result = await discovery.discover(
+                    pid: pid, visibleArea: visibleArea, collectText: kind == .search, webDetection: detection)
                 self.present(result, kind: kind, appName: appName, started: started)
             }
         }
@@ -523,7 +542,7 @@ final class ModeController {
     private func act(_ action: ClickAction, on target: UIElementSnapshot, pid: pid_t) {
         dismiss(reason: action.rawValue)
         Log.modes.info("\(action.rawValue, privacy: .public): \(target.role, privacy: .public)")
-        let method = clicker.perform(action, on: target, pid: pid)
+        let method = clicker.perform(action, on: target, pid: pid, preferMouse: profile?.prefersMouseClicks ?? false)
 
         // Return again soon after a mouse click makes it a double-click.
         if action == .click, method == .mouse {

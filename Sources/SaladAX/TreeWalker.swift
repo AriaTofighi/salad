@@ -20,6 +20,10 @@ public enum TreeWalker {
     /// Attributes read for every node in one batched call.
     private static let batch = ["AXRole", "AXSubrole", "AXPosition", "AXSize", "AXTitle", "AXDescription", "AXEnabled"]
 
+    /// Roles the scroll-area search never descends into: controls hold no scroll areas.
+    static let scrollSearchLeafRoles: Set<String> =
+        Actionability.leafRoles.union(["AXRow", "AXCell", "AXMenuBar", "AXToolbar"])
+
     /// Smallest visible area (in points) worth a label.
     private static let minimumVisibleSide: CGFloat = 4
 

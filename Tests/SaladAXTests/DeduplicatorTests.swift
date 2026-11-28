@@ -73,3 +73,29 @@ struct DeduplicatorTests {
         #expect(!Actionability.prefersPress(role: "AXImage", actions: ["AXOpen"]))
     }
 }
+
+@Suite("ScrollAreaOrdering")
+struct ScrollAreaOrderingTests {
+    let sidebar = CGRect(x: 0, y: 0, width: 200, height: 600)
+    let content = CGRect(x: 200, y: 0, width: 800, height: 600)
+    let inset = CGRect(x: 300, y: 100, width: 300, height: 200)  // nested inside content
+
+    @Test("largest area gets number 0")
+    func largestFirst() {
+        let result = ScrollAreaOrdering.order([sidebar, content], cursor: CGPoint(x: -10, y: -10))
+        #expect(result.order == [1, 0])
+        #expect(result.initial == 0)
+    }
+
+    @Test("the area under the cursor starts active")
+    func underCursor() {
+        let result = ScrollAreaOrdering.order([sidebar, content], cursor: CGPoint(x: 50, y: 50))
+        #expect(result.order[result.initial] == 0)
+    }
+
+    @Test("with nested areas under the cursor, the smallest (innermost) wins")
+    func innermost() {
+        let result = ScrollAreaOrdering.order([content, inset, sidebar], cursor: CGPoint(x: 400, y: 150))
+        #expect(result.order[result.initial] == 1)
+    }
+}

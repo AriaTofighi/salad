@@ -4,7 +4,7 @@
 
 Free and open source (GPL-3.0). No trial, no license key, no telemetry.
 
-> **Status: pre-alpha (Phase 2).** Press ⇧⌘Space and labels appear on the controls of the app in front of you: type a label to click it. Press `/` to search controls by their text instead, Tab to move between matches, Return to click. Scrolling, browsers and settings arrive in Phases 3–5. See [PLAN.md](PLAN.md) for the full roadmap.
+> **Status: pre-alpha (Phase 3).** Press ⇧⌘Space and labels appear on the controls of the app in front of you: type a label to click it. Press `/` to search controls by their text, or Space to scroll with the keyboard. Browser page content, settings and Mission Control arrive in later phases. See [PLAN.md](PLAN.md) for the full roadmap.
 
 ## Keys
 
@@ -13,13 +13,19 @@ Free and open source (GPL-3.0). No trial, no license key, no telemetry.
 | Anywhere | ⇧⌘Space | Show labels (press again to hide) |
 | Labels | a label's letters | Click it |
 | Labels | `/` | Switch to search |
+| Labels | Space (nothing typed) | Switch to scroll mode |
 | Search | letters | Filter by text (`*` or `;` shows everything) |
 | Search | Tab / ↓ / ⌃N, ⇧Tab / ↑ / ⌃P | Next / previous match |
 | Search | Shift + a label's letters | Jump to that match |
 | Search | `?` | Show what the focused match can be searched by |
-| Both | Return (or the last letter of a label) | Click · with ⇧ right-click · ⌘ ⌘-click · ⌥ hover · ⌃ focus |
-| Both | Return again right after a click | Double-click |
-| Both | Delete / Esc | Undo a letter / cancel |
+| Labels, search | Return (or the last letter of a label) | Click · with ⇧ right-click · ⌘ ⌘-click · ⌥ hover · ⌃ focus |
+| Labels, search | Return again right after a click | Double-click |
+| Labels, search | Delete / Esc | Undo a letter / cancel |
+| Scroll | h j k l (hold) | Scroll left, down, up, right · add ⇧ to go faster |
+| Scroll | d / u | Half a page down / up |
+| Scroll | gg / G | Top / bottom |
+| Scroll | Tab / ↓ / ⌃N, ⇧Tab / ↑ / ⌃P, 0–9 | Next / previous / numbered scroll area |
+| Scroll | Esc | Done (the pointer goes back where it was) |
 
 ## Requirements
 

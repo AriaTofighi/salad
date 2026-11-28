@@ -7,11 +7,14 @@ public struct KeyInput: Sendable, Equatable {
     public let keyCode: CGKeyCode
     public let flags: CGEventFlags
     public let isRepeat: Bool
+    /// `false` for a key release. Only scroll mode cares: it scrolls while a key is held.
+    public let isDown: Bool
 
-    public init(keyCode: CGKeyCode, flags: CGEventFlags, isRepeat: Bool) {
+    public init(keyCode: CGKeyCode, flags: CGEventFlags, isRepeat: Bool, isDown: Bool = true) {
         self.keyCode = keyCode
         self.flags = flags
         self.isRepeat = isRepeat
+        self.isDown = isDown
     }
 
     /// Only the modifiers that matter for shortcuts (no caps lock, no device bits).

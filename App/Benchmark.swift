@@ -56,7 +56,7 @@ enum Benchmark {
         for line in lines { log.notice("dump \(line, privacy: .public)") }
     }
 
-    static func run(bundleIDs: [String], discovery: ElementDiscovery) async {
+    static func run(bundleIDs: [String], discovery: ElementDiscovery, pool: AXWorkerPool) async {
         let log = Logger(subsystem: AppInfo.bundleIdentifier, category: "bench")
         guard AXIsProcessTrusted() else {
             log.error("bench: no Accessibility permission")
@@ -76,6 +76,16 @@ enum Benchmark {
                 times.append(Double(ModeController.ms(result.duration)) ?? 0)
                 last = result
             }
+            // Scroll mode finds scroll areas instead.
+            let finder = ScrollAreaFinder(pool: pool)
+            let scroll = await finder.find(pid: app.processIdentifier, visibleArea: area, cursor: .zero)
+            let sizes = scroll.areas.map {
+                "\(Int($0.frame.width))x\(Int($0.frame.height))\($0.verticalBar == nil ? "" : "+bar")"
+            }
+            log.notice(
+                "bench \(bundleID, privacy: .public) scroll: \(scroll.areas.count, privacy: .public) areas in \(ModeController.ms(scroll.duration), privacy: .public) ms: \(sizes.joined(separator: ", "), privacy: .public)"
+            )
+
             // Search mode also reads each element's text.
             var searchTimes: [Double] = []
             var withText: ElementDiscovery.Result?

@@ -20,7 +20,7 @@ public final class KeyTap: @unchecked Sendable {
     private var port: CFMachPort?
     private var thread: Thread?
 
-    /// - Parameter onKey: Called on the tap thread for every swallowed keyDown.
+    /// - Parameter onKey: Called on the tap thread for every swallowed key press and release.
     public init(onKey: @escaping @Sendable (KeyInput) -> Void) {
         self.onKey = onKey
     }
@@ -94,9 +94,9 @@ public final class KeyTap: @unchecked Sendable {
             let isDown = type == .keyDown
             let now = DispatchTime.now().uptimeNanoseconds
             let swallow = state.withLock { $0.shouldSwallow(keyCode: keyCode, isDown: isDown, now: now) }
-            if swallow && isDown {
-                let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
-                onKey(KeyInput(keyCode: keyCode, flags: event.flags, isRepeat: isRepeat))
+            if swallow {
+                let isRepeat = isDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+                onKey(KeyInput(keyCode: keyCode, flags: event.flags, isRepeat: isRepeat, isDown: isDown))
             }
             return swallow ? nil : Unmanaged.passUnretained(event)
 

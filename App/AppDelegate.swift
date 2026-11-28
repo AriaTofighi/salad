@@ -32,7 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let bundleIDs = Benchmark.requestedBundleIDs {
             Task {
-                await Benchmark.run(bundleIDs: bundleIDs, discovery: discovery)
+                await Benchmark.run(bundleIDs: bundleIDs, discovery: discovery, pool: pool)
                 NSApp.terminate(nil)
             }
             return
@@ -78,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         modes = ModeController(
             keyTap: tap, layout: KeyboardLayout(), discovery: discovery, overlay: OverlayController(),
-            clicker: Clicker(pool: pool),
+            clicker: Clicker(pool: pool), scrollFinder: ScrollAreaFinder(pool: pool), scroller: Scroller(pool: pool),
             canStart: { [weak self] in self?.ensureReady() ?? false })
 
         let registered = HotKeyCenter.shared.register(.shiftCommandSpace) { [weak self] in

@@ -24,6 +24,7 @@ final class ModeController {
     enum Kind: String {
         case labels
         case search
+        case scroll
     }
 
     private enum State {
@@ -32,6 +33,15 @@ final class ModeController {
         case discovering(Kind, task: Task<Void, Never>, pending: [KeyInput])
         case labels(LabelSession)
         case search(SearchSession)
+        case scroll(ScrollSession)
+    }
+
+    private struct ScrollSession {
+        let pid: pid_t
+        let areas: [ScrollArea]
+        var active: Int
+        /// When `g` was pressed, waiting for a second `g` (gg = top).
+        var pendingG: ContinuousClock.Instant?
     }
 
     private struct LabelSession {
@@ -67,6 +77,9 @@ final class ModeController {
     private let discovery: ElementDiscovery
     private let overlay: OverlayController
     private let clicker: Clicker
+    private let scrollFinder: ScrollAreaFinder
+    private let scroller: Scroller
+    private lazy var scrollHint = FloatingPanel(rootView: ScrollHintView())
     private let generator = LabelGenerator()
     private let canStart: () -> Bool
 
@@ -84,13 +97,15 @@ final class ModeController {
     /// - Parameter canStart: Checks permissions; called on every activation.
     init(
         keyTap: KeyTap, layout: KeyboardLayout, discovery: ElementDiscovery, overlay: OverlayController,
-        clicker: Clicker, canStart: @escaping () -> Bool
+        clicker: Clicker, scrollFinder: ScrollAreaFinder, scroller: Scroller, canStart: @escaping () -> Bool
     ) {
         self.keyTap = keyTap
         self.layout = layout
         self.discovery = discovery
         self.overlay = overlay
         self.clicker = clicker
+        self.scrollFinder = scrollFinder
+        self.scroller = scroller
         self.canStart = canStart
 
         // Switching apps mid-mode makes the labels meaningless.
@@ -138,9 +153,18 @@ final class ModeController {
         keyTap.isCapturing = true
         let started = ContinuousClock.now
 
-        let task = Task { [discovery] in
-            let result = await discovery.discover(pid: pid, visibleArea: visibleArea, collectText: kind == .search)
-            self.present(result, kind: kind, appName: appName, started: started)
+        let task: Task<Void, Never>
+        if kind == .scroll {
+            let cursor = CGEvent(source: nil)?.location ?? .zero
+            task = Task { [scrollFinder] in
+                let result = await scrollFinder.find(pid: pid, visibleArea: visibleArea, cursor: cursor)
+                self.presentScroll(result, appName: appName, started: started)
+            }
+        } else {
+            task = Task { [discovery] in
+                let result = await discovery.discover(pid: pid, visibleArea: visibleArea, collectText: kind == .search)
+                self.present(result, kind: kind, appName: appName, started: started)
+            }
         }
         state = .discovering(kind, task: task, pending: [])
     }
@@ -171,11 +195,34 @@ final class ModeController {
             recompute(&session)
             showPill(for: session)
             state = .search(session)
+        case .scroll:
+            return
         }
 
         let done = ContinuousClock.now
         Log.modes.info(
             "\(kind.rawValue, privacy: .public): \(result.elements.count, privacy: .public) elements in \(appName, privacy: .public) (\(result.scope.rawValue, privacy: .public), \(result.nodesVisited, privacy: .public) nodes). Discovery \(Self.ms(result.duration), privacy: .public) ms, total \(Self.ms(done - started), privacy: .public) ms"
+        )
+        for key in pending { handle(key) }
+    }
+
+    private func presentScroll(_ result: ScrollAreaFinder.Result, appName: String, started: ContinuousClock.Instant) {
+        guard case .discovering(.scroll, _, let pending) = state else { return }
+        guard !result.areas.isEmpty else {
+            Log.modes.notice("Nothing to scroll in \(appName, privacy: .public)")
+            NSSound.beep()
+            dismiss(reason: "nothing to scroll")
+            return
+        }
+        let session = ScrollSession(pid: result.pid, areas: result.areas, active: result.initial)
+        state = .scroll(session)
+        activateArea(session)
+        if let space = CoordinateSpace.current() {
+            let frame = space.cocoaRect(fromAX: result.windowFrame ?? result.areas[result.initial].frame)
+            scrollHint.show(topCenter: CGPoint(x: frame.midX, y: frame.minY + 56))
+        }
+        Log.modes.info(
+            "scroll: \(result.areas.count, privacy: .public) areas in \(appName, privacy: .public). Found in \(Self.ms(result.duration), privacy: .public) ms, total \(Self.ms(ContinuousClock.now - started), privacy: .public) ms"
         )
         for key in pending { handle(key) }
     }
@@ -192,15 +239,102 @@ final class ModeController {
             pending.append(key)
             state = .discovering(kind, task: task, pending: pending)
         case .labels(var session):
-            processLabels(key, in: &session)
+            if key.isDown { processLabels(key, in: &session) }
         case .search(var session):
-            processSearch(key, in: &session)
+            if key.isDown { processSearch(key, in: &session) }
+        case .scroll(var session):
+            processScroll(key, in: &session)
         }
+    }
+
+    private func processScroll(_ key: KeyInput, in session: inout ScrollSession) {
+        let character = layout.character(for: key.keyCode)
+        let direction: ScrollDirection? =
+            switch character {
+            case "h": .left
+            case "j": .down
+            case "k": .up
+            case "l": .right
+            default: nil
+            }
+
+        // Held keys scroll until released; auto-repeat is ignored (the loop handles holding).
+        if let direction {
+            if key.isDown { scroller.press(direction) } else { scroller.release(direction) }
+            return
+        }
+        guard key.isDown else { return }
+        if key.keyCode == KeyCode.escape { return dismiss(reason: "escape") }
+        if key.keyCode == KeyCode.space, key.modifiers == [.maskCommand, .maskShift] {
+            // A held activation shortcut auto-repeats; only a fresh press toggles.
+            return key.isRepeat ? () : toggle()
+        }
+        guard !key.isRepeat else { return }
+
+        let modifiers = key.modifiers
+        switch key.keyCode {
+        case KeyCode.tab:
+            return switchArea(by: modifiers.contains(.maskShift) ? -1 : 1, in: &session)
+        case KeyCode.downArrow:
+            return switchArea(by: 1, in: &session)
+        case KeyCode.upArrow:
+            return switchArea(by: -1, in: &session)
+        default:
+            break
+        }
+        guard let character else { return }
+
+        if modifiers == [.maskControl], character == "n" || character == "p" {
+            return switchArea(by: character == "n" ? 1 : -1, in: &session)
+        }
+        if let digit = character.wholeNumberValue, modifiers.isEmpty {
+            guard digit < session.areas.count else { return NSSound.beep() }
+            session.active = digit
+            state = .scroll(session)
+            return activateArea(session)
+        }
+
+        let area = session.areas[session.active]
+        switch (character, modifiers) {
+        case ("d", []):
+            scroller.halfPage(down: true)
+        case ("u", []):
+            scroller.halfPage(down: false)
+        case ("g", [.maskShift]):
+            session.pendingG = nil
+            scroller.toEdge(top: false, verticalBar: area.verticalBar, pid: session.pid)
+        case ("g", []):
+            if let pending = session.pendingG, ContinuousClock.now - pending < .milliseconds(500) {
+                session.pendingG = nil
+                scroller.toEdge(top: true, verticalBar: area.verticalBar, pid: session.pid)
+            } else {
+                session.pendingG = ContinuousClock.now
+            }
+        default:
+            return
+        }
+        state = .scroll(session)
+    }
+
+    private func switchArea(by step: Int, in session: inout ScrollSession) {
+        guard session.areas.count > 1 else { return NSSound.beep() }
+        let count = session.areas.count
+        session.active = ((session.active + step) % count + count) % count
+        state = .scroll(session)
+        activateArea(session)
+    }
+
+    private func activateArea(_ session: ScrollSession) {
+        scroller.begin(in: session.areas[session.active].frame)
+        overlay.showScrollAreas(session.areas.map(\.frame), active: session.active)
     }
 
     private func processLabels(_ key: KeyInput, in session: inout LabelSession) {
         if key.keyCode == KeyCode.escape { return dismiss(reason: "escape") }
-        if key.keyCode == KeyCode.space, key.modifiers == [.maskCommand, .maskShift] { return toggle() }
+        if key.keyCode == KeyCode.space, key.modifiers == [.maskCommand, .maskShift] {
+            // A held activation shortcut auto-repeats; only a fresh press toggles.
+            return key.isRepeat ? () : toggle()
+        }
 
         switch key.keyCode {
         case KeyCode.delete:
@@ -208,6 +342,11 @@ final class ModeController {
             state = .labels(session)
             overlay.update(typed: session.matcher.typed)
             return
+        case KeyCode.space where session.matcher.typed.isEmpty && key.modifiers.isEmpty && !key.isRepeat:
+            // Space with nothing typed switches to scroll mode.
+            overlay.hide()
+            let app = NSRunningApplication(processIdentifier: session.pid)
+            return startDiscovery(.scroll, pid: session.pid, appName: app?.localizedName ?? "app")
         case KeyCode.space, KeyCode.returnKey, KeyCode.keypadEnter:
             if !session.matcher.typed.isEmpty, let only = session.matcher.onlyCandidate {
                 act(ClickAction.forConfirm(modifiers: key.modifiers), on: session.elements[only], pid: session.pid)
@@ -241,7 +380,10 @@ final class ModeController {
 
     private func processSearch(_ key: KeyInput, in session: inout SearchSession) {
         if key.keyCode == KeyCode.escape { return dismiss(reason: "escape") }
-        if key.keyCode == KeyCode.space, key.modifiers == [.maskCommand, .maskShift] { return toggle() }
+        if key.keyCode == KeyCode.space, key.modifiers == [.maskCommand, .maskShift] {
+            // A held activation shortcut auto-repeats; only a fresh press toggles.
+            return key.isRepeat ? () : toggle()
+        }
         let modifiers = key.modifiers
 
         switch key.keyCode {
@@ -405,6 +547,8 @@ final class ModeController {
         overlay.hide()
         pill.hide()
         inspector.hide()
+        scrollHint.hide()
+        scroller.end()
         keyTap.isCapturing = false
         state = .idle
         Log.modes.debug("Mode ended: \(reason, privacy: .public)")

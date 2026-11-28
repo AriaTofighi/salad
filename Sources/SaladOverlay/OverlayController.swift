@@ -116,12 +116,76 @@ public final class OverlayController {
         CATransaction.commit()
     }
 
+    /// Colour of the scroll-mode border and area numbers.
+    public var scrollColor = NSColor.systemBlue
+    private var scrollLayers: [CALayer] = []
+
+    /// Scroll mode (PLAN.md F5): a border around the active area, numbers 0–9 on the first ten.
+    public func showScrollAreas(_ frames: [CGRect], active: Int) {
+        guard let space = CoordinateSpace.current() else { return }
+        if panels.count != NSScreen.screens.count { rebuildPanels() }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        removeLabels()
+        focusRing?.removeFromSuperlayer()
+        focusRing = nil
+        for layer in scrollLayers { layer.removeFromSuperlayer() }
+        scrollLayers.removeAll()
+
+        for (index, frame) in frames.enumerated() {
+            let cocoa = space.cocoaRect(fromAX: frame)
+            guard let host = panelIndex(containing: cocoa.center), let root = panels[host].panel.contentView?.layer
+            else { continue }
+            let screen = panels[host].screen
+            let local = cocoa.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
+            let isActive = index == active
+
+            if isActive {
+                let border = CALayer()
+                border.frame = local.insetBy(dx: 1.5, dy: 1.5)
+                border.borderColor = scrollColor.cgColor
+                border.borderWidth = 3
+                border.cornerRadius = 6
+                border.contentsScale = screen.backingScaleFactor
+                root.addSublayer(border)
+                scrollLayers.append(border)
+            }
+            guard index < 10 else { continue }
+
+            let badge = CATextLayer()
+            badge.string = NSAttributedString(
+                string: "\(index)",
+                attributes: [
+                    .font: NSFont.monospacedSystemFont(ofSize: 13, weight: .bold),
+                    .foregroundColor: isActive ? NSColor.white : scrollColor,
+                ])
+            badge.alignmentMode = .center
+            badge.contentsScale = screen.backingScaleFactor
+            badge.backgroundColor = (isActive ? scrollColor : NSColor.white.withAlphaComponent(0.92)).cgColor
+            badge.borderColor = scrollColor.cgColor
+            badge.borderWidth = 1.5
+            badge.cornerRadius = 4
+            badge.frame = CGRect(x: local.minX + 8, y: local.maxY - 8 - 20, width: 20, height: 20)
+            root.addSublayer(badge)
+            scrollLayers.append(badge)
+        }
+        CATransaction.commit()
+
+        if !isVisible {
+            for (_, panel) in panels { panel.orderFrontRegardless() }
+            isVisible = true
+        }
+    }
+
     public func hide() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         removeLabels()
         focusRing?.removeFromSuperlayer()
         focusRing = nil
+        for layer in scrollLayers { layer.removeFromSuperlayer() }
+        scrollLayers.removeAll()
         CATransaction.commit()
         for (_, panel) in panels { panel.orderOut(nil) }
         isVisible = false

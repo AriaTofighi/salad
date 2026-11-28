@@ -31,3 +31,45 @@ struct ClickActionTests {
         #expect(ClickAction.forConfirm(modifiers: [.maskShift, .maskCommand]) == .click)
     }
 }
+
+@Suite("ScrollPhysics")
+struct ScrollPhysicsTests {
+    let physics = ScrollPhysics()
+
+    @Test("a press starts slow and reaches full speed after the ramp")
+    func ramp() {
+        let start = physics.velocity(heldFor: 0, dash: false)
+        let mid = physics.velocity(heldFor: physics.rampTime / 2, dash: false)
+        let full = physics.velocity(heldFor: physics.rampTime, dash: false)
+        let later = physics.velocity(heldFor: 5, dash: false)
+        #expect(abs(start - physics.speed * physics.startFraction) < 0.001)
+        #expect(start < mid && mid < full)
+        #expect(abs(full - physics.speed) < 0.001)
+        #expect(abs(later - physics.speed) < 0.001)
+    }
+
+    @Test("dash uses its own speed, which may be slower")
+    func dash() {
+        var slowDash = ScrollPhysics()
+        slowDash.dashSpeed = 300
+        #expect(abs(slowDash.velocity(heldFor: 5, dash: true) - 300) < 0.001)
+        #expect(physics.velocity(heldFor: 5, dash: true) > physics.velocity(heldFor: 5, dash: false))
+    }
+
+    @Test("page animation eases out from 0 to exactly 1")
+    func page() {
+        #expect(physics.pageProgress(0) == 0)
+        #expect(physics.pageProgress(physics.pageAnimationTime) == 1)
+        #expect(physics.pageProgress(10) == 1)
+        // Ease-out: more than half done at the halfway point.
+        #expect(physics.pageProgress(physics.pageAnimationTime / 2) > 0.5)
+    }
+
+    @Test("directions point the right way (+y is down)")
+    func directions() {
+        #expect(ScrollDirection.down.vector.dy == 1)
+        #expect(ScrollDirection.up.vector.dy == -1)
+        #expect(ScrollDirection.right.vector.dx == 1)
+        #expect(ScrollDirection.left.vector.dx == -1)
+    }
+}

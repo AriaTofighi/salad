@@ -25,7 +25,7 @@ let package = Package(
         .target(name: "SaladVision", dependencies: ["SaladKit", "SaladAX"]),
         .target(name: "SaladSpaces", dependencies: ["SaladKit", "SaladAX"]),
         .target(name: "SaladMenus", dependencies: ["SaladKit", "SaladAX", "SaladSearch"]),
-        .target(name: "SaladUI", dependencies: ["SaladKit"]),
+        .target(name: "SaladUI", dependencies: ["SaladKit", "SaladOverlay"]),
 
         // The app itself.
         .executableTarget(
@@ -40,8 +40,8 @@ let package = Package(
 
         // Tests (Swift Testing; runs with Command Line Tools, no Xcode needed).
         .testTarget(name: "SaladKitTests", dependencies: ["SaladKit"]),
-        .testTarget(name: "SaladInputTests", dependencies: ["SaladInput"]),
-        .testTarget(name: "SaladAXTests", dependencies: ["SaladAX"]),
+        .testTarget(name: "SaladInputTests", dependencies: ["SaladInput", "SaladKit"]),
+        .testTarget(name: "SaladAXTests", dependencies: ["SaladAX", "SaladKit"]),
         .testTarget(name: "SaladHintsTests", dependencies: ["SaladHints"]),
         .testTarget(name: "SaladSearchTests", dependencies: ["SaladSearch"]),
         .testTarget(name: "SaladActionsTests", dependencies: ["SaladActions"]),

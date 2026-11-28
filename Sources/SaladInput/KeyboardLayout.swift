@@ -27,9 +27,21 @@ public final class KeyboardLayout {
         }
     }
 
+    /// Match letters by their US QWERTY position instead of what the layout types, for people
+    /// who learned labels by finger position (PLAN.md §4.2).
+    public var matchPhysicalKeys = false
+
     /// The unmodified, lowercased character for a key, if it types a single printable one.
     public func character(for keyCode: CGKeyCode) -> Character? {
-        characters[keyCode]
+        if matchPhysicalKeys, let physical = Self.usQWERTY[keyCode] { return physical }
+        return characters[keyCode]
+    }
+
+    /// A short name for a key, for showing shortcuts: its character, or a name like "Space".
+    public func displayName(for keyCode: UInt16) -> String {
+        if let name = KeyNames.special[keyCode] { return name }
+        if let character = characters[CGKeyCode(keyCode)] { return String(character).uppercased() }
+        return "Key \(keyCode)"
     }
 
     /// The character a key types with Shift held, if it's a single printable one.

@@ -7,6 +7,7 @@ import SaladInput
 import SaladKit
 import SaladOverlay
 import SaladUI
+import ServiceManagement
 import SwiftUI
 
 @MainActor
@@ -18,10 +19,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var enabler = AccessibilityEnabler(pool: pool)
     private var workspaceObservers: [NSObjectProtocol] = []
 
+    private var settings: SettingsStore?
+    private let layout = KeyboardLayout()
+    private let recorder = ShortcutRecorder()
     private var keyTap: KeyTap?
+    private var router: ShortcutRouter?
     private var modes: ModeController?
     private var statusItem: StatusItemController?
     private var onboardingWindow: NSWindow?
+    private var settingsWindow: NSWindow?
+    private var isPaused = false
+    private var hyperApplied: Bool?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Log.app.info("Salad \(AppInfo.version, privacy: .public) (\(AppInfo.build, privacy: .public)) launched")
@@ -45,16 +53,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Log.app.warning("Running outside an .app bundle; Accessibility permission will not stick. Use `make run`.")
         }
 
+        setUpModes()
         statusItem = StatusItemController(
             permission: permission,
-            showOnboarding: { [weak self] in self?.showOnboarding() }
-        )
+            actions: .init(
+                trigger: { [weak self] kind in self?.modes?.trigger(kind) },
+                showSettings: { [weak self] in self?.showSettings() },
+                showOnboarding: { [weak self] in self?.showOnboarding() },
+                togglePause: { [weak self] in self?.togglePause() },
+                isPaused: { [weak self] in self?.isPaused ?? false },
+                shortcutName: { [weak self] kind in self?.shortcutName(for: kind) }))
         permission.onChange = { [weak self] granted in
             self?.statusItem?.refresh()
             if granted { self?.startInput() }
         }
 
-        setUpLabelMode()
+        // Settings last: applying them touches everything above.
+        let store = SettingsStore()
+        settings = store
+        store.observe { [weak self] settings in self?.apply(settings) }
+
         if permission.isGranted {
             startInput()
         } else {
@@ -64,38 +82,96 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         permission.stopMonitoring()
+        settings?.saveNow()
         enabler.restoreAll()
+        // Give Caps Lock back. Salad turns the Hyper key on again at its next launch.
+        if hyperApplied == true { HyperKeyMapping.disable() }
     }
 
-    // MARK: Input and modes
+    // MARK: Modes and shortcuts
 
-    private func setUpLabelMode() {
-        // The tap hands keys over on its own thread; modes live on the main actor.
-        let tap = KeyTap { key in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    (NSApp.delegate as? AppDelegate)?.modes?.handle(key)
+    private func setUpModes() {
+        // The tap hands keys and shortcuts over on its own thread; modes live on the main actor.
+        let tap = KeyTap(
+            onKey: { key in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { (NSApp.delegate as? AppDelegate)?.modes?.handle(key) }
                 }
-            }
-        }
+            },
+            onShortcut: { id in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { (NSApp.delegate as? AppDelegate)?.router?.fire(id) }
+                }
+            })
         keyTap = tap
 
+        let feedback = Feedback()
         modes = ModeController(
-            keyTap: tap, layout: KeyboardLayout(), discovery: discovery, overlay: OverlayController(),
+            keyTap: tap, layout: layout, discovery: discovery, overlay: OverlayController(),
             clicker: Clicker(pool: pool), scrollFinder: ScrollAreaFinder(pool: pool), scroller: Scroller(pool: pool),
-            profiles: profiles, enabler: enabler,
+            profiles: profiles, enabler: enabler, feedback: feedback,
             canStart: { [weak self] in self?.ensureReady() ?? false })
 
-        let registered = HotKeyCenter.shared.register(.shiftCommandSpace) { [weak self] in
-            self?.modes?.toggle()
+        router = ShortcutRouter(keyTap: tap) { [weak self] action in
+            guard let self, !self.isPaused else { return }
+            switch action {
+            case .labels: self.modes?.trigger(.labels)
+            case .search: self.modes?.trigger(.search)
+            case .scroll: self.modes?.trigger(.scroll)
+            }
         }
-        if registered == nil {
-            Log.app.error("⇧⌘Space is already taken by another app; label mode has no shortcut")
-        }
+        recorder.setRecordingHandler { [weak self] recording in self?.router?.isSuspended = recording }
     }
 
+    private func apply(_ settings: AppSettings) {
+        Log.app.info(
+            "Settings applied: theme \(settings.appearance.theme.rawValue, privacy: .public), scroll speed \(Int(settings.scrolling.speed), privacy: .public), hyper \(settings.hyperKey.enabled, privacy: .public), \(settings.apps.ignored.count, privacy: .public) ignored apps"
+        )
+        modes?.apply(settings)
+        router?.apply(settings.shortcuts)
+        updateFrontmostIgnored()
+
+        let hyper = settings.hyperKey
+        keyTap?.setHyperKey(enabled: hyper.enabled, tapSendsEscape: hyper.tapSendsEscape)
+        if hyperApplied != hyper.enabled {
+            if hyper.enabled {
+                HyperKeyMapping.enable()
+            } else if hyperApplied == true || HyperKeyMapping.isActive {
+                // Also cleans up after a crash that left Caps Lock remapped.
+                HyperKeyMapping.disable()
+            }
+            hyperApplied = hyper.enabled
+        }
+        statusItem?.refresh()
+    }
+
+    private func shortcutName(for kind: ModeController.Kind) -> String? {
+        guard let shortcuts = settings?.settings.shortcuts else { return nil }
+        let shortcut: Shortcut? =
+            switch kind {
+            case .labels: shortcuts.labels
+            case .search: shortcuts.search
+            case .scroll: shortcuts.scroll
+            }
+        return shortcut?.displayName(keyName: layout.displayName(for:))
+    }
+
+    private func togglePause() {
+        isPaused.toggle()
+        if isPaused { modes?.dismiss(reason: "paused") }
+        updateFrontmostIgnored()
+        statusItem?.refresh()
+    }
+
+    private func updateFrontmostIgnored() {
+        let ignored = modes?.isIgnored(NSWorkspace.shared.frontmostApplication) ?? false
+        router?.setFrontmostIgnored(isPaused || ignored)
+    }
+
+    // MARK: Warm-up
+
     /// Switches on Chromium and Electron apps' accessibility as soon as they become active, so
-    /// the first hotkey press there already finds everything (PLAN.md §4.3, "Warm-up").
+    /// the first shortcut press there already finds everything (PLAN.md §4.3, "Warm-up").
     private func startWarmUp() {
         guard workspaceObservers.isEmpty else { return }
         let center = NSWorkspace.shared.notificationCenter
@@ -103,7 +179,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) {
                 [weak self] note in
                 let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-                MainActor.assumeIsolated { if let app { self?.warmUp(app) } }
+                MainActor.assumeIsolated {
+                    self?.updateFrontmostIgnored()
+                    if let app { self?.warmUp(app) }
+                }
             })
         workspaceObservers.append(
             center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) {
@@ -125,7 +204,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func warmUp(_ app: NSRunningApplication) {
-        guard permission.isGranted, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        guard permission.isGranted, app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+            !(modes?.isIgnored(app) ?? false)
+        else { return }
         enabler.prepare(pid: app.processIdentifier, profile: profiles.profile(for: app))
     }
 
@@ -150,7 +231,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    // MARK: Onboarding
+    // MARK: Windows
+
+    private func showSettings() {
+        guard let store = settings else { return }
+        if settingsWindow == nil {
+            let context = SettingsContext(
+                keyName: { [layout] code in layout.displayName(for: code) },
+                isLaunchAtLoginEnabled: { SMAppService.mainApp.status == .enabled },
+                setLaunchAtLogin: { enabled in
+                    do {
+                        if enabled {
+                            try SMAppService.mainApp.register()
+                        } else {
+                            try SMAppService.mainApp.unregister()
+                        }
+                    } catch {
+                        Log.app.error("Launch at login: \(error.localizedDescription, privacy: .public)")
+                    }
+                },
+                appName: { bundleID in
+                    NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID).map {
+                        FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "")
+                    } ?? bundleID
+                },
+                version: "\(AppInfo.version) (\(AppInfo.build))")
+            let window = NSWindow(
+                contentViewController: NSHostingController(
+                    rootView: SettingsView(store: store, context: context, recorder: recorder)))
+            window.title = "Salad Settings"
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+            window.setContentSize(CGSize(width: 760, height: 540))
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            settingsWindow = window
+        }
+        settingsWindow?.center()
+        settingsWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
 
     private func showOnboarding() {
         permission.startMonitoring()
@@ -175,7 +294,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 extension AppDelegate: NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
-        // Stop polling once the user is done with onboarding; activation re-checks anyway.
-        permission.stopMonitoring()
+        guard let window = notification.object as? NSWindow else { return }
+        if window === onboardingWindow {
+            // Stop polling once the user is done with onboarding; activation re-checks anyway.
+            permission.stopMonitoring()
+        }
+        if window === settingsWindow {
+            recorder.stop()
+            settings?.saveNow()
+        }
     }
 }

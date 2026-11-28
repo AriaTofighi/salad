@@ -22,6 +22,8 @@ public final class OverlayController {
     }
 
     public var theme: LabelTheme = .classic
+    /// Where each label sits relative to its element.
+    public var labelPosition = AppSettings.LabelPosition.topLeft
 
     private var panels: [(screen: NSScreen, panel: NSPanel)] = []
     private var labels: [(item: Item, layer: CALayer, text: CATextLayer)] = []
@@ -54,14 +56,23 @@ public final class OverlayController {
         removeLabels()
         for item in items {
             let cocoa = space.cocoaRect(fromAX: item.axFrame)
-            // The label's top-left sits on the element's top-left corner.
-            let anchor = CGPoint(x: cocoa.minX, y: cocoa.maxY)
-            guard let host = panelIndex(containing: anchor) ?? panelIndex(containing: cocoa.center) else { continue }
+            guard
+                let host = panelIndex(containing: cocoa.center)
+                    ?? panelIndex(containing: CGPoint(x: cocoa.minX, y: cocoa.maxY))
+            else { continue }
             let (screen, panel) = panels[host]
             guard let root = panel.contentView?.layer else { continue }
 
             let (layer, text) = makeLabel(item.label, scale: screen.backingScaleFactor)
-            var origin = CGPoint(x: anchor.x - screen.frame.minX, y: anchor.y - screen.frame.minY - layer.bounds.height)
+            let size = layer.bounds.size
+            // Label's bottom-left corner, in global Cocoa coordinates.
+            let corner: CGPoint
+            switch labelPosition {
+            case .topLeft: corner = CGPoint(x: cocoa.minX, y: cocoa.maxY - size.height)
+            case .leftCenter: corner = CGPoint(x: cocoa.minX, y: cocoa.midY - size.height / 2)
+            case .center: corner = CGPoint(x: cocoa.midX - size.width / 2, y: cocoa.midY - size.height / 2)
+            }
+            var origin = CGPoint(x: corner.x - screen.frame.minX, y: corner.y - screen.frame.minY)
             // Keep the whole label on its screen.
             origin.x = min(max(origin.x, 0), screen.frame.width - layer.bounds.width)
             origin.y = min(max(origin.y, 0), screen.frame.height - layer.bounds.height)
@@ -210,9 +221,10 @@ public final class OverlayController {
         layer.anchorPoint = .zero
         layer.backgroundColor = theme.background.cgColor
         layer.borderColor = theme.border.cgColor
-        layer.borderWidth = 0.5
+        layer.borderWidth = theme.borderWidth
         layer.cornerRadius = theme.cornerRadius
-        layer.shadowOpacity = 0.25
+        layer.opacity = theme.opacity
+        layer.shadowOpacity = theme.shadowOpacity
         layer.shadowRadius = 1.5
         layer.shadowOffset = CGSize(width: 0, height: -0.5)
         layer.contentsScale = scale

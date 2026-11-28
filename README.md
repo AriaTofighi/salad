@@ -4,7 +4,7 @@
 
 Free and open source (GPL-3.0). No trial, no license key, no telemetry.
 
-> **Status: pre-alpha (Phase 4).** Press ⇧⌘Space and labels appear on the controls of the app in front of you, including web pages in Chrome and Safari and Electron apps like VS Code: type a label to click it. Press `/` to search controls by their text, or Space to scroll with the keyboard. Settings and Mission Control arrive in later phases. See [PLAN.md](PLAN.md) for the full roadmap.
+> **Status: pre-alpha (Phase 5).** Press ⇧⌘Space and labels appear on the controls of the app in front of you, including web pages and Electron apps: type a label to click it. Press `/` to search controls by their text, or Space to scroll with the keyboard. Settings (menu bar icon → Settings…) cover shortcuts, a Caps Lock Hyper key, themes, scrolling speed and ignored apps. See [PLAN.md](PLAN.md) for the full roadmap.
 
 ## Keys
 
@@ -26,6 +26,16 @@ Free and open source (GPL-3.0). No trial, no license key, no telemetry.
 | Scroll | gg / G | Top / bottom |
 | Scroll | Tab / ↓ / ⌃N, ⇧Tab / ↑ / ⌃P, 0–9 | Next / previous / numbered scroll area |
 | Scroll | Esc | Done (the pointer goes back where it was) |
+
+## Settings
+
+Open them from the menu bar icon → **Settings…**. Everything applies immediately and is saved to `~/.config/salad/config.json`, which you can also edit by hand or keep in your dotfiles: changes to the file apply as soon as it's saved.
+
+- **Shortcuts** for labels, search and scrolling: any key combination, or a modifier tapped on its own (once or twice). Only ⇧⌘Space is set out of the box.
+- **Hyper key**: Caps Lock becomes ⌃⌥⇧⌘, so shortcuts like Hyper F never clash with other apps. Caps Lock goes back to normal when you turn it off or quit Salad.
+- **Labels**: the letters used, matching by key position on non-QWERTY layouts, and where labels sit.
+- **Appearance**: Classic, Dark, Light, High contrast and Glass themes, size, rounding, opacity.
+- **Scrolling** speeds, **sounds**, **ignored apps** and **per-app** settings.
 
 ## Requirements
 

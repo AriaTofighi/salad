@@ -5,6 +5,7 @@ import CoreGraphics
 import Foundation
 import SaladAX
 import SaladKit
+import os
 
 /// Performs actions on elements (PLAN.md §4.7).
 public final class Clicker: Sendable {
@@ -16,12 +17,17 @@ public final class Clicker: Sendable {
 
     private let pool: AXWorkerPool
 
+    private let restore: OSAllocatedUnfairLock<Bool>
+
     /// Put the cursor back where it was after a synthetic click.
-    public let restoresCursor: Bool
+    public var restoresCursor: Bool {
+        get { restore.withLock { $0 } }
+        set { restore.withLock { $0 = newValue } }
+    }
 
     public init(pool: AXWorkerPool, restoresCursor: Bool = true) {
         self.pool = pool
-        self.restoresCursor = restoresCursor
+        self.restore = OSAllocatedUnfairLock(initialState: restoresCursor)
     }
 
     /// Performs `action` on `target` without waiting for the app to handle it.

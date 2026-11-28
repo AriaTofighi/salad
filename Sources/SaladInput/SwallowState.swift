@@ -18,6 +18,12 @@ public struct SwallowState: Sendable {
 
     public init() {}
 
+    /// Records a keyDown the tap swallowed for its own reasons (a matched shortcut), so its
+    /// repeats and its keyUp are swallowed too.
+    public mutating func markSwallowed(_ keyCode: CGKeyCode) {
+        swallowedDowns.insert(keyCode)
+    }
+
     public mutating func arm(keyCode: CGKeyCode, until deadline: UInt64) {
         armed = (keyCode, deadline)
     }
@@ -29,6 +35,8 @@ public struct SwallowState: Sendable {
     /// - Parameter now: Uptime in nanoseconds, compared against an armed key's deadline.
     /// - Returns: `true` if the event must be swallowed.
     public mutating func shouldSwallow(keyCode: CGKeyCode, isDown: Bool, now: UInt64 = 0) -> Bool {
+        // Auto-repeat of a key whose press was swallowed (e.g. a held shortcut) is swallowed too.
+        if isDown, swallowedDowns.contains(keyCode) { return true }
         if isDown {
             if !isCapturing, let armed {
                 // Any key press ends the armed window; only the armed key is captured.

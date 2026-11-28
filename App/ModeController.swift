@@ -82,10 +82,16 @@ final class ModeController {
     private let enabler: AccessibilityEnabler
     /// The profile of the app the current mode works on.
     private var profile: AppProfile?
+    /// Click with the mouse even where `AXPress` exists, for the current app.
+    private var preferMouse = false
     private let scroller: Scroller
     private lazy var scrollHint = FloatingPanel(rootView: ScrollHintView())
-    private let generator = LabelGenerator()
+    private var generator = LabelGenerator()
     private let canStart: () -> Bool
+    private let feedback: Feedback
+    private lazy var secureCapture = SecureInputCapture { [weak self] key in self?.handle(key) }
+    /// Current settings, applied live by `apply(_:)`.
+    private var settings = AppSettings()
 
     private let pillModel = SearchPillModel()
     private lazy var pill = FloatingPanel(rootView: SearchPillView(model: pillModel))
@@ -93,7 +99,6 @@ final class ModeController {
     private lazy var inspector = FloatingPanel(rootView: InspectorView(model: inspectorModel))
 
     private var state = State.idle
-    private var lastToggle = ContinuousClock.now - .seconds(1)
     private var activationObserver: NSObjectProtocol?
     /// After a mouse click, Return within the double-click interval sends the second click.
     private var pendingDouble: (target: UIElementSnapshot, pid: pid_t, deadline: ContinuousClock.Instant)?
@@ -102,7 +107,7 @@ final class ModeController {
     init(
         keyTap: KeyTap, layout: KeyboardLayout, discovery: ElementDiscovery, overlay: OverlayController,
         clicker: Clicker, scrollFinder: ScrollAreaFinder, scroller: Scroller, profiles: AppProfiles,
-        enabler: AccessibilityEnabler, canStart: @escaping () -> Bool
+        enabler: AccessibilityEnabler, feedback: Feedback, canStart: @escaping () -> Bool
     ) {
         self.keyTap = keyTap
         self.layout = layout
@@ -114,12 +119,18 @@ final class ModeController {
         self.enabler = enabler
         self.scroller = scroller
         self.canStart = canStart
+        self.feedback = feedback
 
         // Switching apps mid-mode makes the labels meaningless.
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.dismiss(reason: "app switched") }
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated {
+                // Salad itself becomes active while reading keys during Secure Input; that's no switch.
+                guard app?.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+                self?.dismiss(reason: "app switched")
+            }
         }
     }
 
@@ -128,28 +139,68 @@ final class ModeController {
         return false
     }
 
-    /// The hotkey: starts label mode, or ends whichever mode is running.
-    func toggle() {
-        // The same press can arrive through both the hotkey and the key tap; count it once.
-        let now = ContinuousClock.now
-        guard now - lastToggle > .milliseconds(200) else { return }
-        lastToggle = now
+    /// A mode's shortcut was pressed: starts that mode, ends it if it's running, or switches to
+    /// it from another mode.
+    func trigger(_ kind: Kind) {
+        switch state {
+        case .idle:
+            activate(kind)
+        case .discovering(let running, _, _) where running == kind:
+            dismiss(reason: "toggled off")
+        case .labels where kind == .labels, .search where kind == .search, .scroll where kind == .scroll:
+            dismiss(reason: "toggled off")
+        default:
+            let pid = currentPID
+            dismiss(reason: "switching to \(kind.rawValue)")
+            if let pid, let app = NSRunningApplication(processIdentifier: pid) {
+                startDiscovery(kind, pid: pid, appName: app.localizedName ?? "app")
+            } else {
+                activate(kind)
+            }
+        }
+    }
 
-        if isIdle { activate(.labels) } else { dismiss(reason: "toggled off") }
+    /// The app the running mode works on.
+    private var currentPID: pid_t? {
+        switch state {
+        case .idle, .discovering: NSWorkspace.shared.frontmostApplication?.processIdentifier
+        case .labels(let session): session.pid
+        case .search(let session): session.pid
+        case .scroll(let session): session.pid
+        }
+    }
+
+    /// Applies settings live (PLAN.md §4.14).
+    func apply(_ settings: AppSettings) {
+        self.settings = settings
+        let alphabet = settings.labels.cleanedAlphabet
+        generator = LabelGenerator(alphabet: alphabet.count >= 2 ? alphabet : LabelGenerator.defaultAlphabet)
+        layout.matchPhysicalKeys = settings.labels.matchPhysicalKeys
+        overlay.theme = LabelTheme(settings.appearance)
+        overlay.labelPosition = settings.labels.position
+        scroller.physics.speed = CGFloat(settings.scrolling.speed)
+        scroller.physics.dashSpeed = CGFloat(settings.scrolling.dashSpeed)
+        clicker.restoresCursor = settings.clicking.restoreCursor
+        feedback.settings = settings.sounds
+    }
+
+    /// Whether Salad stays out of this app's way.
+    func isIgnored(_ app: NSRunningApplication?) -> Bool {
+        guard let bundleID = app?.bundleIdentifier else { return false }
+        return settings.apps.ignored.contains(bundleID)
     }
 
     // MARK: Activation
 
     private func activate(_ kind: Kind) {
         guard canStart() else { return }
-        guard !SecureInput.isEnabled else {
-            Log.modes.notice("Not starting: Secure Input is on, so typed keys can't be read")
-            NSSound.beep()
-            return
-        }
         guard let app = NSWorkspace.shared.frontmostApplication,
-            app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+            app.processIdentifier != ProcessInfo.processInfo.processIdentifier, !isIgnored(app)
         else { return }
+        if SecureInput.isEnabled {
+            // The tap can't see keys now; read them through Salad's own window instead.
+            secureCapture.begin(returningTo: app)
+        }
         startDiscovery(kind, pid: app.processIdentifier, appName: app.localizedName ?? app.bundleIdentifier ?? "app")
     }
 
@@ -167,7 +218,10 @@ final class ModeController {
         self.profile = profile
         let justEnabled = profile.map { enabler.prepare(pid: pid, profile: $0) } ?? false
         let warmUp: Duration = justEnabled ? .milliseconds(350) : .zero
-        let detection = profile?.detection ?? .fast
+        // Per-app setting, then the app's quirk, then the global setting.
+        let override = profile?.bundleID.flatMap { settings.apps.overrides[$0] }
+        let detection = override?.webDetection ?? profile?.quirk.detection ?? settings.clicking.webDetection
+        preferMouse = override?.preferMouseClicks ?? profile?.prefersMouseClicks ?? false
 
         let task: Task<Void, Never>
         if kind == .scroll {
@@ -196,7 +250,7 @@ final class ModeController {
         guard !result.elements.isEmpty else {
             Log.modes.notice(
                 "Nothing to label in \(appName, privacy: .public) (\(result.scope.rawValue, privacy: .public))")
-            NSSound.beep()
+            feedback.warning()
             dismiss(reason: "nothing to label")
             return
         }
@@ -229,7 +283,7 @@ final class ModeController {
         guard case .discovering(.scroll, _, let pending) = state else { return }
         guard !result.areas.isEmpty else {
             Log.modes.notice("Nothing to scroll in \(appName, privacy: .public)")
-            NSSound.beep()
+            feedback.warning()
             dismiss(reason: "nothing to scroll")
             return
         }
@@ -284,10 +338,6 @@ final class ModeController {
         }
         guard key.isDown else { return }
         if key.keyCode == KeyCode.escape { return dismiss(reason: "escape") }
-        if key.keyCode == KeyCode.space, key.modifiers == [.maskCommand, .maskShift] {
-            // A held activation shortcut auto-repeats; only a fresh press toggles.
-            return key.isRepeat ? () : toggle()
-        }
         guard !key.isRepeat else { return }
 
         let modifiers = key.modifiers
@@ -307,7 +357,7 @@ final class ModeController {
             return switchArea(by: character == "n" ? 1 : -1, in: &session)
         }
         if let digit = character.wholeNumberValue, modifiers.isEmpty {
-            guard digit < session.areas.count else { return NSSound.beep() }
+            guard digit < session.areas.count else { return feedback.warning() }
             session.active = digit
             state = .scroll(session)
             return activateArea(session)
@@ -336,7 +386,7 @@ final class ModeController {
     }
 
     private func switchArea(by step: Int, in session: inout ScrollSession) {
-        guard session.areas.count > 1 else { return NSSound.beep() }
+        guard session.areas.count > 1 else { return feedback.warning() }
         let count = session.areas.count
         session.active = ((session.active + step) % count + count) % count
         state = .scroll(session)
@@ -350,10 +400,6 @@ final class ModeController {
 
     private func processLabels(_ key: KeyInput, in session: inout LabelSession) {
         if key.keyCode == KeyCode.escape { return dismiss(reason: "escape") }
-        if key.keyCode == KeyCode.space, key.modifiers == [.maskCommand, .maskShift] {
-            // A held activation shortcut auto-repeats; only a fresh press toggles.
-            return key.isRepeat ? () : toggle()
-        }
 
         switch key.keyCode {
         case KeyCode.delete:
@@ -393,21 +439,17 @@ final class ModeController {
             state = .labels(session)
             overlay.update(typed: session.matcher.typed)
         case .rejected:
-            NSSound.beep()
+            feedback.warning()
         }
     }
 
     private func processSearch(_ key: KeyInput, in session: inout SearchSession) {
         if key.keyCode == KeyCode.escape { return dismiss(reason: "escape") }
-        if key.keyCode == KeyCode.space, key.modifiers == [.maskCommand, .maskShift] {
-            // A held activation shortcut auto-repeats; only a fresh press toggles.
-            return key.isRepeat ? () : toggle()
-        }
         let modifiers = key.modifiers
 
         switch key.keyCode {
         case KeyCode.returnKey, KeyCode.keypadEnter:
-            guard let target = session.focused else { return NSSound.beep() }
+            guard let target = session.focused else { return feedback.warning() }
             return act(ClickAction.forConfirm(modifiers: modifiers), on: target, pid: session.pid)
         case KeyCode.tab:
             return moveFocus(modifiers.contains(.maskShift) ? -1 : 1, in: &session)
@@ -464,7 +506,7 @@ final class ModeController {
     }
 
     private func moveFocus(_ step: Int, in session: inout SearchSession) {
-        guard !session.results.isEmpty else { return NSSound.beep() }
+        guard !session.results.isEmpty else { return feedback.warning() }
         let count = session.results.count
         session.focus = ((session.focus + step) % count + count) % count
         session.jump = LabelMatcher(labels: session.jump.labels)
@@ -484,7 +526,7 @@ final class ModeController {
             state = .search(session)
             overlay.update(typed: session.jump.typed)
         case .rejected:
-            NSSound.beep()
+            feedback.warning()
         }
     }
 
@@ -542,7 +584,8 @@ final class ModeController {
     private func act(_ action: ClickAction, on target: UIElementSnapshot, pid: pid_t) {
         dismiss(reason: action.rawValue)
         Log.modes.info("\(action.rawValue, privacy: .public): \(target.role, privacy: .public)")
-        let method = clicker.perform(action, on: target, pid: pid, preferMouse: profile?.prefersMouseClicks ?? false)
+        let method = clicker.perform(action, on: target, pid: pid, preferMouse: preferMouse)
+        feedback.click()
 
         // Return again soon after a mouse click makes it a double-click.
         if action == .click, method == .mouse {
@@ -558,6 +601,7 @@ final class ModeController {
         guard key.keyCode == KeyCode.returnKey, ContinuousClock.now < pending.deadline else { return }
         Log.modes.info("doubleClick: \(pending.target.role, privacy: .public)")
         clicker.perform(.doubleClick, on: pending.target, pid: pending.pid)
+        feedback.click()
     }
 
     func dismiss(reason: String) {
@@ -569,6 +613,7 @@ final class ModeController {
         scrollHint.hide()
         scroller.end()
         keyTap.isCapturing = false
+        secureCapture.end()
         state = .idle
         Log.modes.debug("Mode ended: \(reason, privacy: .public)")
     }

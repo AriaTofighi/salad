@@ -94,4 +94,49 @@ struct SwallowStateTests {
         #expect(!other)
         #expect(!armedLater)
     }
+
+    @Test("a shortcut's repeats and keyUp are swallowed even while idle")
+    func heldShortcut() {
+        var state = SwallowState()
+        state.markSwallowed(49)
+        let repeatDown = state.shouldSwallow(keyCode: 49, isDown: true)
+        let up = state.shouldSwallow(keyCode: 49, isDown: false)
+        let next = state.shouldSwallow(keyCode: 49, isDown: true)
+        #expect(repeatDown)
+        #expect(up)
+        #expect(!next)
+    }
+}
+
+@Suite("HyperKeyMapping")
+struct HyperKeyMappingTests {
+    @Test("parses hidutil's output, including none")
+    func parse() {
+        #expect(HyperKeyMapping.parse("(null)").isEmpty)
+        let output = """
+            (
+                    {
+                    HIDKeyboardModifierMappingDst = 30064771181;
+                    HIDKeyboardModifierMappingSrc = 30064771129;
+                },
+                    {
+                    HIDKeyboardModifierMappingSrc = 30064771300;
+                    HIDKeyboardModifierMappingDst = 30064771296;
+                }
+            )
+            """
+        let mappings = HyperKeyMapping.parse(output)
+        #expect(mappings.count == 2)
+        #expect(mappings[0] == HyperKeyMapping.ours)
+        #expect(mappings[1].source == 30_064_771_300)
+    }
+
+    @Test("writes JSON hidutil accepts")
+    func json() {
+        let json = HyperKeyMapping.json(for: [HyperKeyMapping.ours])
+        #expect(
+            json
+                == #"{"UserKeyMapping":[{"HIDKeyboardModifierMappingSrc":30064771129,"HIDKeyboardModifierMappingDst":30064771181}]}"#
+        )
+    }
 }

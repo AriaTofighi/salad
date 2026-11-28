@@ -1,77 +1,133 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import AppKit
+import SaladInput
 import SaladKit
 
-/// The menu bar icon and its menu (PLAN.md F20). Phase 0 shows permission state,
-/// a way back into onboarding, and Quit.
+/// The menu bar icon and its menu (PLAN.md F20).
+///
+/// The icon shows Salad's state: ready, paused, missing Accessibility access, or blocked by
+/// Secure Input (with the app responsible named in the menu).
 @MainActor
 final class StatusItemController: NSObject, NSMenuDelegate {
-    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    private let permission: AccessibilityPermission
-    private let showOnboarding: () -> Void
-
-    private let permissionItem = NSMenuItem()
-    private let setupItem = NSMenuItem()
-
-    init(permission: AccessibilityPermission, showOnboarding: @escaping () -> Void) {
-        self.permission = permission
-        self.showOnboarding = showOnboarding
-        super.init()
-        buildMenu()
-        refresh()
+    struct Actions {
+        let trigger: (ModeController.Kind) -> Void
+        let showSettings: () -> Void
+        let showOnboarding: () -> Void
+        let togglePause: () -> Void
+        let isPaused: () -> Bool
+        let shortcutName: (ModeController.Kind) -> String?
     }
 
-    /// Updates the icon and menu to match the current permission state.
+    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private let permission: AccessibilityPermission
+    private let actions: Actions
+    private var secureInputTimer: Timer?
+
+    init(permission: AccessibilityPermission, actions: Actions) {
+        self.permission = permission
+        self.actions = actions
+        super.init()
+        let menu = NSMenu()
+        menu.delegate = self
+        item.menu = menu
+        refresh()
+        // Secure Input comes and goes as password fields gain focus; check it cheaply.
+        secureInputTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+    }
+
+    private enum Status {
+        case ready, paused, needsPermission, secureInput
+    }
+
+    private var status: Status {
+        if !permission.isGranted { return .needsPermission }
+        if actions.isPaused() { return .paused }
+        if SecureInput.isEnabled { return .secureInput }
+        return .ready
+    }
+
+    /// Updates the icon to match the current state.
     func refresh() {
-        let granted = permission.isGranted
-        let symbol = granted ? "leaf.fill" : "exclamationmark.triangle"
-        let description = granted ? "Salad" : "Salad needs Accessibility access"
+        let (symbol, description): (String, String) =
+            switch status {
+            case .ready: ("leaf.fill", "Salad")
+            case .paused: ("leaf", "Salad is paused")
+            case .needsPermission: ("exclamationmark.triangle", "Salad needs Accessibility access")
+            case .secureInput: ("lock.fill", "Secure Input is on")
+            }
+        guard item.button?.toolTip != description else { return }
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: description)
         image?.isTemplate = true
         item.button?.image = image
         item.button?.toolTip = description
-
-        permissionItem.title = granted ? "Accessibility: allowed" : "Accessibility: not allowed"
-        setupItem.isHidden = granted
     }
 
     // MARK: Menu
 
-    private func buildMenu() {
-        let menu = NSMenu()
-        menu.delegate = self
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        permission.refresh()
+        refresh()
+        menu.removeAllItems()
 
         let header = NSMenuItem(title: "Salad \(AppInfo.version)", action: nil, keyEquivalent: "")
         header.isEnabled = false
         menu.addItem(header)
 
-        permissionItem.isEnabled = false
-        menu.addItem(permissionItem)
-
-        let shortcut = NSMenuItem(title: "Show labels: ⇧⌘Space", action: nil, keyEquivalent: "")
-        shortcut.isEnabled = false
-        menu.addItem(shortcut)
-
-        setupItem.title = "Set Up Accessibility Access…"
-        setupItem.target = self
-        setupItem.action = #selector(openSetup)
-        menu.addItem(setupItem)
+        switch status {
+        case .needsPermission:
+            menu.addItem(item("Set Up Accessibility Access…", #selector(openOnboarding)))
+        case .secureInput:
+            let owner = SecureInput.ownerPID.flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName }
+            let note = NSMenuItem(
+                title: "Secure Input is on\(owner.map { " (\($0))" } ?? "")", action: nil, keyEquivalent: "")
+            note.isEnabled = false
+            note.toolTip = "A password field or app is keeping keys private. Salad still works, through its own window."
+            menu.addItem(note)
+        case .ready, .paused:
+            break
+        }
 
         menu.addItem(.separator())
-
-        let quit = NSMenuItem(title: "Quit Salad", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        menu.addItem(quit)
-
-        item.menu = menu
+        menu.addItem(modeItem("Show Labels", .labels))
+        menu.addItem(modeItem("Search Controls", .search))
+        menu.addItem(modeItem("Scroll", .scroll))
+        menu.addItem(.separator())
+        let pause = item(actions.isPaused() ? "Resume Salad" : "Pause Salad", #selector(togglePause))
+        menu.addItem(pause)
+        let settings = item("Settings…", #selector(openSettings))
+        settings.keyEquivalent = ","
+        menu.addItem(settings)
+        menu.addItem(.separator())
+        menu.addItem(
+            NSMenuItem(title: "Quit Salad", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     }
 
-    func menuWillOpen(_ menu: NSMenu) {
-        permission.refresh()
-        refresh()
+    private func item(_ title: String, _ action: Selector) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        return item
     }
 
-    @objc private func openSetup() {
-        showOnboarding()
+    private func modeItem(_ title: String, _ kind: ModeController.Kind) -> NSMenuItem {
+        let shortcut = actions.shortcutName(kind)
+        let item = item(shortcut.map { "\(title)    \($0)" } ?? title, #selector(startMode(_:)))
+        item.representedObject = kind.rawValue
+        item.isEnabled = status != .needsPermission
+        return item
     }
+
+    @objc private func startMode(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let kind = ModeController.Kind(rawValue: raw) else {
+            return
+        }
+        // Let the menu close first, so the app underneath is the one labelled.
+        DispatchQueue.main.async { [actions] in actions.trigger(kind) }
+    }
+
+    @objc private func openSettings() { actions.showSettings() }
+    @objc private func openOnboarding() { actions.showOnboarding() }
+    @objc private func togglePause() { actions.togglePause() }
 }

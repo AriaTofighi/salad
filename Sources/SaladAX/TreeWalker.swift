@@ -2,6 +2,7 @@
 
 import ApplicationServices
 import CoreGraphics
+import SaladKit
 
 /// Walks an accessibility subtree and collects actionable, visible elements (PLAN.md §4.3).
 /// Synchronous: run it on an `AXWorkerPool` queue.

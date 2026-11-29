@@ -42,7 +42,7 @@ public final class AXWorkerPool: Sendable {
     ) -> DispatchQueue {
         queues.withLock { map in
             if let queue = map[pid] { return queue }
-            let queue = DispatchQueue(label: "app.salad.ax.\(kind).\(pid)", qos: .userInteractive)
+            let queue = DispatchQueue(label: "io.github.ariatofighi.salad.ax.\(kind).\(pid)", qos: .userInteractive)
             map[pid] = queue
             return queue
         }

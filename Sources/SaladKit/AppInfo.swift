@@ -6,7 +6,7 @@ import Foundation
 public enum AppInfo {
     /// Must match `CFBundleIdentifier` in `Resources/Info.plist`.
     /// macOS ties permissions to it, so it must never change after the first release.
-    public static let bundleIdentifier = "app.salad.Salad"
+    public static let bundleIdentifier = "io.github.ariatofighi.salad"
 
     public static var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"

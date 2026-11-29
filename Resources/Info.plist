@@ -7,7 +7,7 @@
 	<key>CFBundleExecutable</key>
 	<string>Salad</string>
 	<key>CFBundleIdentifier</key>
-	<string>app.salad.Salad</string>
+	<string>io.github.ariatofighi.salad</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
@@ -26,7 +26,7 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>app.salad.Salad</string>
+			<string>io.github.ariatofighi.salad</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>salad</string>

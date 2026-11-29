@@ -13,7 +13,7 @@ import os
 /// Launch it through `open` so macOS attributes it to Salad and its Accessibility grant:
 ///
 ///     open build/debug/Salad.app --args --bench com.apple.finder com.apple.Notes
-///     log show --last 1m --info --predicate 'subsystem == "app.salad.Salad" AND category == "bench"'
+///     log show --last 1m --info --predicate 'subsystem == "io.github.ariatofighi.salad" AND category == "bench"'
 @MainActor
 enum Benchmark {
     static let runs = 5

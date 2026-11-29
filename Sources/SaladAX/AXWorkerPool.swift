@@ -12,6 +12,10 @@ import os
 ///
 /// Actions (`AXPress`) go to a separate queue per app, because a press on a menu-opening
 /// control can block until the menu closes and must not hold up discovery.
+///
+/// Salad's own windows (the welcome tour's practice controls, Settings) are the exception: AX calls
+/// into your own process don't cross to another app's main thread but run AppKit and SwiftUI
+/// code right on the calling thread, which must be the main thread. They go to the main queue.
 public final class AXWorkerPool: Sendable {
     private let discoveryQueues = OSAllocatedUnfairLock(initialState: [pid_t: DispatchQueue]())
     private let actionQueues = OSAllocatedUnfairLock(initialState: [pid_t: DispatchQueue]())
@@ -37,10 +41,13 @@ public final class AXWorkerPool: Sendable {
         _ = actionQueues.withLock { $0.removeValue(forKey: pid) }
     }
 
+    private static let ownPID = ProcessInfo.processInfo.processIdentifier
+
     private static func queue(
         for pid: pid_t, in queues: OSAllocatedUnfairLock<[pid_t: DispatchQueue]>, kind: String
     ) -> DispatchQueue {
-        queues.withLock { map in
+        if pid == ownPID { return .main }
+        return queues.withLock { map in
             if let queue = map[pid] { return queue }
             let queue = DispatchQueue(label: "io.github.ariatofighi.salad.ax.\(kind).\(pid)", qos: .userInteractive)
             map[pid] = queue

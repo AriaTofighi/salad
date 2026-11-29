@@ -15,6 +15,8 @@ public final class ElementDiscovery: Sendable {
         public let scope: Scope
         /// The walked window's frame (AX coordinates), for placing panels near it.
         public let windowFrame: CGRect?
+        /// The walked window's window-server id, for vision capture.
+        public let windowID: CGWindowID?
         public let webAreasQueried: Int
         public let webAreasWalked: Int
         public let duration: Duration
@@ -54,6 +56,7 @@ public final class ElementDiscovery: Sendable {
         var walk = TreeWalker.Result()
         let scope: Scope
         var windowFrame: CGRect?
+        var windowID: CGWindowID?
 
         // An open menu takes over the screen's attention: label only the menu.
         let menus = openMenus(of: app)
@@ -64,6 +67,7 @@ public final class ElementDiscovery: Sendable {
             }
         } else if let window = app.element("AXFocusedWindow") ?? app.element("AXMainWindow") {
             scope = .focusedWindow
+            windowID = WindowID.of(window)
             let frame = window.values(["AXPosition", "AXSize"])
             if let origin = AXDecode.point(frame[0]), let size = AXDecode.size(frame[1]) {
                 windowFrame = CGRect(origin: origin, size: size)
@@ -76,7 +80,7 @@ public final class ElementDiscovery: Sendable {
         let elements = Deduplicator.readingOrder(Deduplicator.deduplicate(walk.elements))
         return Result(
             pid: pid, elements: elements, nodesVisited: walk.nodesVisited, hitNodeLimit: walk.hitNodeLimit,
-            scope: scope, windowFrame: windowFrame, webAreasQueried: walk.webAreasQueried,
+            scope: scope, windowFrame: windowFrame, windowID: windowID, webAreasQueried: walk.webAreasQueried,
             webAreasWalked: walk.webAreasWalked, duration: ContinuousClock.now - start)
     }
 

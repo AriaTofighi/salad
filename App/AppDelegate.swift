@@ -8,6 +8,7 @@ import SaladKit
 import SaladOverlay
 import SaladSpaces
 import SaladUI
+import SaladVision
 import ServiceManagement
 import SwiftUI
 
@@ -27,6 +28,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let stats = StatsStore()
     private let missionControlWatcher = MissionControlWatcher()
     private let spaceSwitcher = SpaceSwitchController()
+    private let vision = VisionEngine()
+    private let models = ModelStore()
+    private var detectorLoaded: Bool?
     private var keyTap: KeyTap?
     private var router: ShortcutRouter?
     private var modes: ModeController?
@@ -137,7 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             keyTap: tap, layout: layout, discovery: discovery, overlay: OverlayController(),
             clicker: Clicker(pool: pool), scrollFinder: ScrollAreaFinder(pool: pool), scroller: Scroller(pool: pool),
             profiles: profiles, enabler: enabler, feedback: feedback, stableLabels: stableLabels, stats: stats,
-            missionControl: MissionControlDiscovery(pool: pool),
+            missionControl: MissionControlDiscovery(pool: pool), vision: vision,
             canStart: { [weak self] in self?.ensureReady() ?? false })
 
         router = ShortcutRouter(keyTap: tap) { [weak self] action in
@@ -158,6 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         modes?.apply(settings)
         router?.apply(settings.shortcuts)
         tour.labelShortcutText = shortcutName(for: .labels) ?? "your label shortcut"
+        applyVision(settings.vision)
         updateFrontmostIgnored()
 
         let hyper = settings.hyperKey
@@ -198,6 +203,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         router?.setFrontmostIgnored(isPaused || ignored)
     }
 
+    // MARK: Vision
+
+    /// Loads or unloads the detector to match settings and what's installed.
+    private func applyVision(_ settings: AppSettings.Vision) {
+        let wanted = settings.enabled && settings.useDetector && models.isInstalled
+        guard wanted != detectorLoaded else { return }
+        detectorLoaded = wanted
+        let url = wanted ? models.compiledModelURL : nil
+        Task.detached { [vision] in vision.setDetector(modelURL: url) }
+    }
+
     // MARK: Mission Control
 
     private var watchingMissionControl = false
@@ -228,6 +244,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 MainActor.assumeIsolated {
                     self?.updateFrontmostIgnored()
                     if let app { self?.warmUp(app) }
+                    // Keep the capturable window list fresh, so capture never waits for it.
+                    if let self, self.settings?.settings.vision.enabled == true, WindowCapture.hasPermission {
+                        Task { [vision = self.vision] in await vision.capture.refresh() }
+                    }
                 }
             })
         workspaceObservers.append(
@@ -304,11 +324,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 version: "\(AppInfo.version) (\(AppInfo.build))",
                 showTour: { [weak self] in self?.showTour() },
-                instantSpacesSupported: InstantSpaceSwitch.isSupported)
+                instantSpacesSupported: InstantSpaceSwitch.isSupported,
+                modelChanged: { [weak self] in
+                    guard let self, let current = self.settings?.settings.vision else { return }
+                    self.detectorLoaded = nil
+                    self.applyVision(current)
+                })
             let window = NSWindow(
                 contentViewController: NSHostingController(
                     rootView: SettingsView(
-                        store: store, stableLabels: stableLabels, stats: stats, context: context, recorder: recorder)))
+                        store: store, stableLabels: stableLabels, stats: stats, models: models, context: context,
+                        recorder: recorder)))
             window.title = "Salad Settings"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             window.setContentSize(CGSize(width: 760, height: 540))

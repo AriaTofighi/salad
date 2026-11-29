@@ -3,6 +3,7 @@
 import AppKit
 import SaladKit
 import SaladOverlay
+import SaladVision
 import SwiftUI
 
 /// Things the Settings window needs from the app.
@@ -15,12 +16,16 @@ public struct SettingsContext {
     public var version: String
     public var showTour: () -> Void
     public var instantSpacesSupported: Bool
+    /// The detector model was installed or removed.
+    public var modelChanged: () -> Void
 
     public init(
         keyName: @escaping (UInt16) -> String, isLaunchAtLoginEnabled: @escaping () -> Bool,
         setLaunchAtLogin: @escaping (Bool) -> Void, appName: @escaping (String) -> String, version: String,
-        showTour: @escaping () -> Void = {}, instantSpacesSupported: Bool = true
+        showTour: @escaping () -> Void = {}, instantSpacesSupported: Bool = true,
+        modelChanged: @escaping () -> Void = {}
     ) {
+        self.modelChanged = modelChanged
         self.instantSpacesSupported = instantSpacesSupported
         self.showTour = showTour
         self.keyName = keyName
@@ -42,6 +47,7 @@ public struct SettingsView: View {
         case scrolling = "Scrolling"
         case spaces = "Mission Control"
         case apps = "Apps"
+        case vision = "Vision"
         case stats = "Stats"
         case advanced = "Advanced"
         case about = "About"
@@ -56,6 +62,7 @@ public struct SettingsView: View {
             case .scrolling: "arrow.up.and.down"
             case .spaces: "rectangle.3.group"
             case .apps: "square.grid.2x2"
+            case .vision: "eye"
             case .stats: "chart.bar"
             case .advanced: "wrench.and.screwdriver"
             case .about: "info.circle"
@@ -66,15 +73,17 @@ public struct SettingsView: View {
     private let store: SettingsStore
     private let stableLabels: StableLabelStore
     private let stats: StatsStore
+    private let models: ModelStore
     private let context: SettingsContext
     private let recorder: ShortcutRecorder
     @State private var pane: Pane? = .general
     @State private var launchAtLogin = false
 
     public init(
-        store: SettingsStore, stableLabels: StableLabelStore, stats: StatsStore, context: SettingsContext,
-        recorder: ShortcutRecorder
+        store: SettingsStore, stableLabels: StableLabelStore, stats: StatsStore, models: ModelStore,
+        context: SettingsContext, recorder: ShortcutRecorder
     ) {
+        self.models = models
         self.store = store
         self.stableLabels = stableLabels
         self.stats = stats
@@ -98,6 +107,7 @@ public struct SettingsView: View {
                 case .scrolling: scrolling
                 case .spaces: spaces
                 case .apps: apps
+                case .vision: VisionSettingsView(settings: store, models: models, modelChanged: context.modelChanged)
                 case .stats: StatsView(stats: stats, settings: store, appName: context.appName)
                 case .advanced: advanced
                 case .about: about
@@ -433,6 +443,8 @@ private struct AppOverrideRow: View {
             }
             .labelsHidden()
             .frame(width: 120)
+            Toggle("Vision", isOn: visionBinding)
+                .help("Use vision in this app even when it's off globally")
             Toggle("Mouse clicks", isOn: mouse)
                 .help("Click with the mouse even where the app offers an accessibility press")
             Button {
@@ -448,6 +460,12 @@ private struct AppOverrideRow: View {
         Binding(
             get: { store.settings.apps.overrides[bundleID]?.webDetection },
             set: { value in store.update { $0.apps.overrides[bundleID, default: .init()].webDetection = value } })
+    }
+
+    private var visionBinding: Binding<Bool> {
+        Binding(
+            get: { store.settings.apps.overrides[bundleID]?.vision ?? store.settings.vision.enabled },
+            set: { value in store.update { $0.apps.overrides[bundleID, default: .init()].vision = value } })
     }
 
     private var mouse: Binding<Bool> {

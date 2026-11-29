@@ -4,7 +4,7 @@
 
 Free and open source (GPL-3.0). No trial, no license key, no telemetry.
 
-> **Status: pre-alpha (Phase 7).** Press ⇧⌘Space and labels appear on the controls of the app in front of you, including web pages and Electron apps: type a label to click it. Press `/` to search controls by their text, or Space to scroll with the keyboard. In Mission Control, labels go on every window and desktop. Labels come back after a click opens a menu, clicked controls keep their labels, and a welcome tour lets you practise. Vision detection arrives in a later phase. See [PLAN.md](PLAN.md) for the full roadmap.
+> **Status: pre-alpha (Phase 8).** Press ⇧⌘Space and labels appear on the controls of the app in front of you, including web pages and Electron apps: type a label to click it. Press `/` to search controls by their text, or Space to scroll with the keyboard. In Mission Control, labels go on every window and desktop. Optional vision finds controls that apps don't expose. See [PLAN.md](PLAN.md) for the full roadmap.
 
 ## Keys
 
@@ -40,6 +40,7 @@ Open them from the menu bar icon → **Settings…**. Everything applies immedia
 - **Stats** (off unless you turn them on): clicks, time saved and the apps you use Salad in most, kept only on your Mac.
 - **Mission Control**: labels on every window thumbnail (with its app's icon) and desktop, shown as soon as Mission Control opens if you like.
 - **Instant desktop switching** (experimental, off by default, macOS 26 and earlier): ⌃← and ⌃→ switch desktops without the slide animation.
+- **Vision** (off by default, needs Screen Recording permission): reads the window in front of you on your Mac to label controls apps don't expose to accessibility. Text recognition is built in; an optional detector model finds icon-only buttons (see [vision/](vision/README.md)).
 - **Scrolling** speeds, **sounds**, **ignored apps** and **per-app** settings.
 
 ## Requirements

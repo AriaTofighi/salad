@@ -10,6 +10,7 @@ import SaladOverlay
 import SaladSearch
 import SaladSpaces
 import SaladUI
+import SaladVision
 
 /// Runs label mode (PLAN.md F1) and search mode (F2), and performs the actions they pick (F3).
 ///
@@ -93,6 +94,7 @@ final class ModeController {
     private let stableLabels: StableLabelStore
     private let stats: StatsStore
     private let missionControl: MissionControlDiscovery
+    private let vision: VisionEngine
     /// Kept up to date by the Mission Control watcher.
     private(set) var missionControlOpen = false
     private lazy var secureCapture = SecureInputCapture { [weak self] key in self?.handle(key) }
@@ -116,7 +118,7 @@ final class ModeController {
         keyTap: KeyTap, layout: KeyboardLayout, discovery: ElementDiscovery, overlay: OverlayController,
         clicker: Clicker, scrollFinder: ScrollAreaFinder, scroller: Scroller, profiles: AppProfiles,
         enabler: AccessibilityEnabler, feedback: Feedback, stableLabels: StableLabelStore, stats: StatsStore,
-        missionControl: MissionControlDiscovery,
+        missionControl: MissionControlDiscovery, vision: VisionEngine,
         canStart: @escaping () -> Bool
     ) {
         self.keyTap = keyTap
@@ -133,6 +135,7 @@ final class ModeController {
         self.stableLabels = stableLabels
         self.stats = stats
         self.missionControl = missionControl
+        self.vision = vision
 
         // Switching apps mid-mode makes the labels meaningless.
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -266,7 +269,8 @@ final class ModeController {
     ) {
         guard case .discovering(kind, _, let pending) = state else { return }  // dismissed meanwhile
 
-        guard !result.elements.isEmpty else {
+        let wantsVision = !chained && kind != .scroll && visionWanted(for: result)
+        guard !result.elements.isEmpty || wantsVision else {
             Log.modes.notice(
                 "Nothing to label in \(appName, privacy: .public) (\(result.scope.rawValue, privacy: .public))")
             if !chained { feedback.warning() }
@@ -277,6 +281,7 @@ final class ModeController {
         switch kind {
         case .labels:
             let labels = assignLabels(to: result.elements, pid: result.pid)
+            // With no accessible controls, the session starts empty and vision fills it in.
             overlay.show(zip(labels, result.elements).map { OverlayController.Item(label: $0, axFrame: $1.frame) })
             state = .labels(
                 LabelSession(pid: result.pid, elements: result.elements, matcher: LabelMatcher(labels: labels)))
@@ -297,6 +302,86 @@ final class ModeController {
             "\(kind.rawValue, privacy: .public): \(result.elements.count, privacy: .public) elements in \(appName, privacy: .public) (\(result.scope.rawValue, privacy: .public), \(result.nodesVisited, privacy: .public) nodes). Discovery \(Self.ms(result.duration), privacy: .public) ms, total \(Self.ms(done - started), privacy: .public) ms"
         )
         for key in pending { handle(key) }
+        if wantsVision, let windowID = result.windowID {
+            startVision(windowID: windowID, pid: result.pid, axFrames: result.elements.map(\.frame))
+        }
+    }
+
+    // MARK: Vision
+
+    /// Whether vision should run for this result: on (globally or for this app), permitted, and
+    /// a window to capture (not a menu).
+    private func visionWanted(for result: ElementDiscovery.Result) -> Bool {
+        guard result.scope == .focusedWindow, result.windowID != nil, WindowCapture.hasPermission else { return false }
+        let bundleID = NSRunningApplication(processIdentifier: result.pid)?.bundleIdentifier
+        let override = bundleID.flatMap { settings.apps.overrides[$0]?.vision }
+        return override ?? settings.vision.enabled
+    }
+
+    /// Runs vision and adds what it finds to the running session (PLAN.md §4.11: accessibility
+    /// labels show first, vision labels stream in when ready).
+    private func startVision(windowID: CGWindowID, pid: pid_t, axFrames: [CGRect]) {
+        Task { [vision] in
+            let outcome: Swift.Result<VisionEngine.Result, Error>
+            do {
+                outcome = .success(try await vision.run(windowID: windowID, axFrames: axFrames))
+            } catch {
+                outcome = .failure(error)
+            }
+            self.addVision(outcome, pid: pid)
+        }
+    }
+
+    private func addVision(_ outcome: Swift.Result<VisionEngine.Result, Error>, pid: pid_t) {
+        guard case .success(let found) = outcome else {
+            if case .failure(let error) = outcome {
+                Log.modes.error("Vision failed: \(String(describing: error), privacy: .public)")
+            }
+            if case .labels(let session) = state, session.elements.isEmpty { dismissEmpty() }
+            return
+        }
+        Log.modes.info(
+            "Vision: \(found.detections.count, privacy: .public) new elements in \(Self.ms(found.duration), privacy: .public) ms\(found.usedDetector ? "" : " (text only)", privacy: .public)"
+        )
+        let added = found.detections.map { detection in
+            UIElementSnapshot(
+                element: AXElement.application(pid: pid), role: "SaladVision",
+                subrole: detection.kind == .text ? "text" : "control", text: ElementText(content: detection.text),
+                frame: detection.frame, canPress: false, depth: 0)
+        }
+
+        switch state {
+        case .labels(var session) where session.pid == pid:
+            guard !added.isEmpty else {
+                if session.elements.isEmpty { dismissEmpty() }
+                return
+            }
+            let typed = session.matcher.typed
+            let newLabels = generator.labels(count: added.count, avoiding: Set(session.matcher.labels))
+            let labels = session.matcher.labels + newLabels
+            session = LabelSession(pid: pid, elements: session.elements + added, matcher: LabelMatcher(labels: labels))
+            for character in typed { _ = session.matcher.type(character) }
+            overlay.show(zip(labels, session.elements).map { OverlayController.Item(label: $0, axFrame: $1.frame) })
+            overlay.update(typed: session.matcher.typed)
+            state = .labels(session)
+        case .search(var session) where session.pid == pid:
+            guard !added.isEmpty else { return }
+            let elements = session.elements + added
+            var updated = SearchSession(
+                pid: pid, elements: elements, index: Self.searchIndex(for: elements), windowFrame: session.windowFrame)
+            updated.query = session.query
+            updated.inspecting = session.inspecting
+            session = updated
+            recompute(&session)
+            state = .search(session)
+        default:
+            return  // the mode ended or moved on meanwhile
+        }
+    }
+
+    private func dismissEmpty() {
+        feedback.warning()
+        dismiss(reason: "nothing to label")
     }
 
     private func presentScroll(_ result: ScrollAreaFinder.Result, appName: String, started: ContinuousClock.Instant) {

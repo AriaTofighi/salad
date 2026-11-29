@@ -1,0 +1,5 @@
+# Pinned so a conversion is reproducible. Runs only inside the offline container.
+ultralytics==8.3.40
+coremltools==8.1
+torch==2.5.1
+numpy==1.26.4

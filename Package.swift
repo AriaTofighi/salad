@@ -25,7 +25,7 @@ let package = Package(
         .target(name: "SaladVision", dependencies: ["SaladKit", "SaladAX"]),
         .target(name: "SaladSpaces", dependencies: ["SaladKit", "SaladAX"]),
         .target(name: "SaladMenus", dependencies: ["SaladKit", "SaladAX", "SaladSearch"]),
-        .target(name: "SaladUI", dependencies: ["SaladKit", "SaladOverlay"]),
+        .target(name: "SaladUI", dependencies: ["SaladKit", "SaladOverlay", "SaladVision"]),
 
         // The app itself.
         .executableTarget(
@@ -46,5 +46,6 @@ let package = Package(
         .testTarget(name: "SaladSearchTests", dependencies: ["SaladSearch"]),
         .testTarget(name: "SaladActionsTests", dependencies: ["SaladActions"]),
         .testTarget(name: "SaladSpacesTests", dependencies: ["SaladSpaces"]),
+        .testTarget(name: "SaladVisionTests", dependencies: ["SaladVision"]),
     ]
 )

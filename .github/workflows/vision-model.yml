@@ -1,0 +1,89 @@
+name: Vision model
+
+# Converts the UI detector for Salad's vision feature. Manual only; see vision/README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Hugging Face commit hash of microsoft/OmniParser-v2.0
+        required: true
+      weights_sha256:
+        description: Expected SHA-256 of icon_detect/model.pt at that revision
+        required: true
+      image_size:
+        description: Model input size, e.g. 1280 or 800,1280 (height,width)
+        default: "1280"
+      publish:
+        description: Attach the model to a GitHub release
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  convert:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the weights at the pinned revision
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: |
+          mkdir -p work
+          curl -fsSL -o work/model.pt \
+            "https://huggingface.co/microsoft/OmniParser-v2.0/resolve/${REVISION}/icon_detect/model.pt"
+          curl -fsSL -o work/LICENSE-weights \
+            "https://huggingface.co/microsoft/OmniParser-v2.0/resolve/${REVISION}/icon_detect/LICENSE"
+
+      - name: Verify the weights before anything loads them
+        env:
+          EXPECTED: ${{ inputs.weights_sha256 }}
+        run: echo "${EXPECTED}  work/model.pt" | sha256sum --check --strict
+
+      - name: "Build the converter image (network allowed: installs pinned packages)"
+        run: |
+          docker build -t salad-convert -f - vision <<'DOCKERFILE'
+          FROM python:3.11-slim
+          RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 && rm -rf /var/lib/apt/lists/*
+          COPY requirements.txt /requirements.txt
+          RUN pip install --no-cache-dir -r /requirements.txt
+          DOCKERFILE
+
+      - name: "Convert offline (the pickle is only ever loaded here)"
+        env:
+          SHA: ${{ inputs.weights_sha256 }}
+          SIZE: ${{ inputs.image_size }}
+        run: |
+          docker run --rm --network none \
+            -v "$PWD/vision:/vision:ro" -v "$PWD/work:/work" \
+            -e YOLO_OFFLINE=1 salad-convert \
+            python /vision/convert.py --weights /work/model.pt --weights-sha256 "$SHA" \
+              --image-size "$SIZE" --out /work/out
+
+      - name: Package
+        run: |
+          cd work/out
+          cp ../LICENSE-weights LICENSE
+          zip -qr ../UIDetector.zip UIDetector.mlpackage LICENSE
+          cd ..
+          sha256sum UIDetector.zip | tee UIDetector.zip.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UIDetector
+          path: |
+            work/UIDetector.zip
+            work/UIDetector.zip.sha256
+
+      - name: Publish
+        if: ${{ inputs.publish }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          tag="vision-model-${REVISION:0:12}"
+          gh release create "$tag" work/UIDetector.zip work/UIDetector.zip.sha256 \
+            --title "UI detector (${REVISION:0:12})" \
+            --notes "OmniParser v2.0 icon_detect, converted for Salad. Weights: AGPL-3.0 (see LICENSE in the zip)."

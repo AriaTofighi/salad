@@ -18,8 +18,18 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var apps = Apps()
     public var stats = Stats()
     public var missionControl = MissionControlSettings()
+    public var vision = Vision()
 
     public init() {}
+
+    public struct Vision: Codable, Equatable, Sendable {
+        /// Find controls apps don't expose to accessibility, on screen (PLAN.md F13). Needs Screen
+        /// Recording permission.
+        public var enabled = false
+        /// Also use the downloaded detector, not just text recognition.
+        public var useDetector = true
+        public init() {}
+    }
 
     public struct MissionControlSettings: Codable, Equatable, Sendable {
         /// Show labels on the thumbnails as soon as Mission Control opens (PLAN.md F11).
@@ -126,9 +136,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public struct AppOverride: Codable, Equatable, Sendable {
         public var webDetection: DetectionMode?
         public var preferMouseClicks: Bool?
-        public init(webDetection: DetectionMode? = nil, preferMouseClicks: Bool? = nil) {
+        /// Vision in this app regardless of the global switch (on or off).
+        public var vision: Bool?
+        public init(webDetection: DetectionMode? = nil, preferMouseClicks: Bool? = nil, vision: Bool? = nil) {
             self.webDetection = webDetection
             self.preferMouseClicks = preferMouseClicks
+            self.vision = vision
         }
     }
 
@@ -164,6 +177,16 @@ extension AppSettings {
         apps = c.value(.apps, or: d.apps)
         stats = c.value(.stats, or: d.stats)
         missionControl = c.value(.missionControl, or: d.missionControl)
+        vision = c.value(.vision, or: d.vision)
+    }
+}
+
+extension AppSettings.Vision {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = Self()
+        enabled = c.value(.enabled, or: d.enabled)
+        useDetector = c.value(.useDetector, or: d.useDetector)
     }
 }
 

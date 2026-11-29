@@ -3,6 +3,7 @@
 import AppKit
 import SaladAX
 import SaladKit
+import SaladVision
 import os
 
 /// `--bench <bundle-id>…`: measures element discovery in running apps without showing
@@ -105,6 +106,26 @@ enum Benchmark {
                 log.notice(
                     "bench \(bundleID, privacy: .public) signatures: \(unique, privacy: .public)/\(last.elements.count, privacy: .public) unique"
                 )
+            }
+
+            // Vision, if Salad may capture the screen.
+            if let last, let windowID = last.windowID {
+                if WindowCapture.hasPermission {
+                    let engine = VisionEngine()
+                    await engine.capture.refresh(force: true)
+                    do {
+                        let found = try await engine.run(windowID: windowID, axFrames: last.elements.map(\.frame))
+                        log.notice(
+                            "bench \(bundleID, privacy: .public) vision: \(found.detections.count, privacy: .public) extra elements in \(ModeController.ms(found.duration), privacy: .public) ms (text only)"
+                        )
+                    } catch {
+                        log.notice(
+                            "bench \(bundleID, privacy: .public) vision failed: \(String(describing: error), privacy: .public)"
+                        )
+                    }
+                } else {
+                    log.notice("bench \(bundleID, privacy: .public) vision: skipped, no Screen Recording permission")
+                }
             }
 
             // Scroll mode finds scroll areas instead.

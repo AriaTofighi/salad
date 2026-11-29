@@ -11,6 +11,10 @@ let package = Package(
     products: [
         .executable(name: "Salad", targets: ["SaladApp"])
     ],
+    dependencies: [
+        // In-app updates (PLAN.md §7.1). Pinned exactly; SwiftPM checks the framework's checksum.
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1")
+    ],
     targets: [
         // Foundation layer: settings, permissions, logging, shared utilities.
         .target(name: "SaladKit"),
@@ -34,8 +38,11 @@ let package = Package(
                 "SaladKit", "SaladInput", "SaladAX", "SaladHints", "SaladSearch",
                 "SaladOverlay", "SaladActions", "SaladVision", "SaladSpaces",
                 "SaladMenus", "SaladUI",
+                .product(name: "Sparkle", package: "Sparkle"),
             ],
-            path: "App"
+            path: "App",
+            // The app bundle keeps Sparkle.framework in Contents/Frameworks.
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),
 
         // Tests (Swift Testing; runs with Command Line Tools, no Xcode needed).

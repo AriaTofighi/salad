@@ -70,7 +70,7 @@ To see why something did or didn't get a label, open **Settings → Advanced →
 
 ## Install
 
-Download `Salad.zip` from the [Releases](https://github.com/AriaTofighi/salad/releases) page, unzip it, and move `Salad.app` to `/Applications`.
+Download `Salad-<version>.dmg` from the [Releases](https://github.com/AriaTofighi/salad/releases) page and drag Salad to Applications. The full guide, including checking the download, is in [docs/install.md](docs/install.md). How well it works in each app is in [docs/compat.md](docs/compat.md).
 
 Salad isn't notarized by Apple, so macOS blocks it the first time it's opened. To allow it, do either of these:
 
@@ -84,7 +84,7 @@ Salad isn't notarized by Apple, so macOS blocks it the first time it's opened. T
 Every release lists SHA-256 checksums and has a GitHub build-provenance attestation, so you can check the download is the one CI built:
 
 ```bash
-gh attestation verify Salad.zip --repo AriaTofighi/salad
+gh attestation verify ~/Downloads/Salad-1.0.0.dmg --repo AriaTofighi/salad
 ```
 
 ## Build from source

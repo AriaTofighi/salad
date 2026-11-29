@@ -17,6 +17,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let togglePause: () -> Void
         let isPaused: () -> Bool
         let shortcutName: (ModeController.Kind) -> String?
+        let checkForUpdates: () -> Void
+        let updatesAvailable: () -> Bool
     }
 
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -99,6 +101,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         let pause = item(actions.isPaused() ? "Resume Salad" : "Pause Salad", #selector(togglePause))
         menu.addItem(pause)
+        if actions.updatesAvailable() {
+            menu.addItem(item("Check for Updates…", #selector(checkForUpdates)))
+        }
         let settings = item("Settings…", #selector(openSettings))
         settings.keyEquivalent = ","
         menu.addItem(settings)
@@ -130,6 +135,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     @objc private func openSettings() { actions.showSettings() }
+    @objc private func checkForUpdates() { actions.checkForUpdates() }
     @objc private func openOnboarding() { actions.showOnboarding() }
     @objc private func togglePause() { actions.togglePause() }
 }

@@ -11,7 +11,7 @@ endif
 
 FORMAT_PATHS := Package.swift App Sources Tests
 
-.PHONY: build test app release run lint format cert clean
+.PHONY: build test app release run lint format cert update-keys clean
 
 build:            ## Build the debug binary
 	swift build
@@ -37,6 +37,9 @@ format:           ## Reformat sources in place
 
 cert:             ## One-time: create the self-signed signing certificate
 	Scripts/create-signing-cert.sh
+
+update-keys:      ## One-time: create the key pair that signs updates
+	Scripts/create-update-keys.sh
 
 clean:
 	swift package clean

@@ -33,6 +33,12 @@
 			</array>
 		</dict>
 	</array>
+	<key>SUFeedURL</key>
+	<string>https://ariatofighi.github.io/salad/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string></string>
+	<key>SUEnableInstallerLauncherService</key>
+	<false/>
 	<key>LSUIElement</key>
 	<true/>
 	<key>LSApplicationCategoryType</key>

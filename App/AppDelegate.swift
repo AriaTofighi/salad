@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let spaceSwitcher = SpaceSwitchController()
     private let vision = VisionEngine()
     private let models = ModelStore()
+    private lazy var updates = UpdateController()
     private var detectorLoaded: Bool?
     private var keyTap: KeyTap?
     private var router: ShortcutRouter?
@@ -86,7 +87,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 showOnboarding: { [weak self] in self?.showOnboarding() },
                 togglePause: { [weak self] in self?.togglePause() },
                 isPaused: { [weak self] in self?.isPaused ?? false },
-                shortcutName: { [weak self] kind in self?.shortcutName(for: kind) }))
+                shortcutName: { [weak self] kind in self?.shortcutName(for: kind) },
+                checkForUpdates: { [weak self] in self?.updates.checkForUpdates() },
+                updatesAvailable: { [weak self] in self?.updates.isAvailable ?? false }))
         permission.onChange = { [weak self] granted in
             self?.statusItem?.refresh()
             if granted { self?.startInput() }

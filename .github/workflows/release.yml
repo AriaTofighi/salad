@@ -1,0 +1,108 @@
+name: Release
+
+# Builds, signs and publishes a release when a version tag (v1.2.3) is pushed (PLAN.md §7, §7.1).
+#
+# Needs, under Settings → Secrets and variables → Actions:
+#   secrets   SIGNING_CERT_P12        base64 of ~/salad-signing/salad-signing.p12
+#             SIGNING_CERT_PASSWORD   its password
+#             SPARKLE_PRIVATE_KEY     from Scripts/create-update-keys.sh
+#   variable  SALAD_UPDATE_PUBLIC_KEY from Scripts/create-update-keys.sh
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Version from the tag
+        run: |
+          echo "SALAD_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          echo "SALAD_BUILD=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
+
+      - name: Import the signing certificate into a temporary keychain
+        env:
+          P12: ${{ secrets.SIGNING_CERT_P12 }}
+          P12_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/salad.keychain-db"
+          keychain_password="$(uuidgen)"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+
+      - name: Build and sign
+        env:
+          SALAD_UPDATE_PUBLIC_KEY: ${{ vars.SALAD_UPDATE_PUBLIC_KEY }}
+        run: make release
+
+      - name: Check the signature matches the published certificate
+        run: |
+          expected="$(tr -d ':\n' < Resources/signing-certificate.sha1 | tr 'A-F' 'a-f')"
+          requirement="$(codesign -d -r- build/release/Salad.app 2>&1)"
+          echo "$requirement"
+          echo "$requirement" | grep -q "certificate leaf = H\"$expected\"" || { echo "::error::wrong signing certificate"; exit 1; }
+          codesign --verify --deep --strict build/release/Salad.app
+
+      - name: Package zip and DMG
+        run: |
+          mkdir -p dist dmg
+          ditto -c -k --keepParent build/release/Salad.app "dist/Salad-$SALAD_VERSION.zip"
+          cp -R build/release/Salad.app dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname Salad -srcfolder dmg -ov -format UDZO "dist/Salad-$SALAD_VERSION.dmg"
+          (cd dist && shasum -a 256 Salad-* > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/Salad-*
+
+      - name: Sign the update for Sparkle
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          bin="$(Scripts/sparkle-tools.sh | tail -1)"
+          printf '%s' "$SPARKLE_PRIVATE_KEY" > "$RUNNER_TEMP/sparkle.key"
+          signature="$("$bin/sign_update" --ed-key-file "$RUNNER_TEMP/sparkle.key" "dist/Salad-$SALAD_VERSION.zip")"
+          rm "$RUNNER_TEMP/sparkle.key"
+          echo "SPARKLE_SIGNATURE=$(echo "$signature" | sed -E 's/.*edSignature="([^"]+)".*/\1/')" >> "$GITHUB_ENV"
+          echo "SPARKLE_LENGTH=$(echo "$signature" | sed -E 's/.*length="([0-9]+)".*/\1/')" >> "$GITHUB_ENV"
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/Salad-* dist/SHA256SUMS.txt \
+            --title "Salad $SALAD_VERSION" --generate-notes --verify-tag
+
+      - name: Update the appcast on GitHub Pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          repo="${GITHUB_REPOSITORY}"
+          url="https://github.com/$repo/releases/download/$GITHUB_REF_NAME/Salad-$SALAD_VERSION.zip"
+          git fetch origin gh-pages || true
+          git worktree add pages origin/gh-pages 2>/dev/null || { git worktree add --orphan -b gh-pages pages; }
+          python3 Scripts/appcast.py --appcast pages/appcast.xml --version "$SALAD_VERSION" --build "$SALAD_BUILD" \
+            --url "$url" --signature "$SPARKLE_SIGNATURE" --length "$SPARKLE_LENGTH" \
+            --notes-url "https://github.com/$repo/releases/tag/$GITHUB_REF_NAME"
+          cd pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add appcast.xml
+          git commit -m "Appcast: Salad $SALAD_VERSION"
+          git push origin HEAD:gh-pages

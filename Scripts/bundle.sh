@@ -41,14 +41,42 @@ chmod +x "$APP/Contents/Resources/bin/salad"
 # SwiftPM resource bundles (none yet; picked up automatically once modules declare resources).
 find "$BIN_DIR" -maxdepth 1 -name '*.bundle' -exec cp -R {} "$APP/Contents/Resources/" \;
 
+# Embedded frameworks (Sparkle). The executable looks in @executable_path/../Frameworks.
+mkdir -p "$APP/Contents/Frameworks"
+find "$BIN_DIR" -maxdepth 1 -name '*.framework' -exec cp -R {} "$APP/Contents/Frameworks/" \;
+
+# Release builds get their version from the environment (the release workflow sets these).
+if [[ -n "${SALAD_VERSION:-}" ]]; then
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $SALAD_VERSION" "$APP/Contents/Info.plist"
+fi
+if [[ -n "${SALAD_BUILD:-}" ]]; then
+  /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $SALAD_BUILD" "$APP/Contents/Info.plist"
+fi
+if [[ -n "${SALAD_UPDATE_PUBLIC_KEY:-}" ]]; then
+  /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey $SALAD_UPDATE_PUBLIC_KEY" "$APP/Contents/Info.plist"
+fi
+
 # `security find-identity` without -v also lists self-signed (untrusted) identities, which codesign can still use.
 if security find-identity -p codesigning 2>/dev/null | grep -q "\"$IDENTITY\""; then
-  codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID" --timestamp=none "$APP"
-  echo "Signed with \"$IDENTITY\"."
+  SIGN=("$IDENTITY")
+  echo "Signing with \"$IDENTITY\"."
 else
-  codesign --force --sign - --identifier "$BUNDLE_ID" "$APP"
+  SIGN=(-)
   echo "warning: \"$IDENTITY\" not found; ad-hoc signed. Run 'make cert' once so permissions survive rebuilds." >&2
 fi
+
+# Inner code first (Sparkle's helpers and framework), then the app itself.
+for framework in "$APP"/Contents/Frameworks/*.framework; do
+  [[ -e "$framework" ]] || continue
+  find "$framework" \( -name '*.xpc' -o -name '*.app' \) -prune -print0 | while IFS= read -r -d '' nested; do
+    codesign --force --sign "${SIGN[@]}" --timestamp=none "$nested"
+  done
+  if [[ -e "$framework/Versions/Current/Autoupdate" ]]; then
+    codesign --force --sign "${SIGN[@]}" --timestamp=none "$framework/Versions/Current/Autoupdate"
+  fi
+  codesign --force --sign "${SIGN[@]}" --timestamp=none "$framework"
+done
+codesign --force --sign "${SIGN[@]}" --identifier "$BUNDLE_ID" --timestamp=none "$APP"
 
 codesign --verify --strict "$APP"
 echo "Built $APP"

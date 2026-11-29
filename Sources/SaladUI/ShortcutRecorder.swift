@@ -152,8 +152,8 @@ struct ShortcutField: View {
     private var isRecording: Bool { recorder.recording == id }
 
     private var label: String {
-        if isRecording { return recorder.preview.isEmpty ? "Type a shortcut…" : recorder.preview }
-        return shortcut?.displayName(keyName: keyName) ?? "Not set"
+        if isRecording { return recorder.preview.isEmpty ? "Press shortcut…" : recorder.preview }
+        return shortcut?.displayName(keyName: keyName) ?? "None"
     }
 
     private func toggleRecording() {

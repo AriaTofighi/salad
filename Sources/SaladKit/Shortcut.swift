@@ -135,7 +135,7 @@ public enum Shortcut: Hashable, Sendable, Codable {
         case .chord(let keyCode, let modifiers):
             return modifiers.symbols + keyName(keyCode)
         case .modifierTap(let key, let double):
-            return double ? "\(key.displayName) twice" : "\(key.displayName) tap"
+            return double ? "\(key.displayName) double-tap" : "\(key.displayName) tap"
         }
     }
 }

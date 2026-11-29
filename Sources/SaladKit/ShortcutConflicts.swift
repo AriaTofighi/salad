@@ -12,7 +12,7 @@ public enum ShortcutConflicts {
         (49, [.control, .option], "switching input sources"),
         (49, [.option, .command], "Finder's search window"),
         (49, [.control, .command], "the Emoji & Symbols viewer"),
-        (44, [.shift, .command], "the Help menu's search in every app"),
+        (44, [.shift, .command], "Help menu search"),
         (5, [.shift, .command], "Find Previous, and Go to Folder in Finder"),
         (35, [.shift, .command], "Page Setup, and the command palette in code editors"),
         (38, [.shift, .command], "Downloads in Chrome"),

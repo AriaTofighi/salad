@@ -16,7 +16,7 @@ struct VisionSettingsView: View {
 
     var body: some View {
         Section {
-            Toggle("Find controls apps don't expose, on screen", isOn: bind(\.vision.enabled))
+            Toggle("Find controls visually", isOn: bind(\.vision.enabled))
             if settings.settings.vision.enabled {
                 LabeledContent("Screen Recording") {
                     if hasPermission {
@@ -35,7 +35,7 @@ struct VisionSettingsView: View {
             }
         } footer: {
             Text(
-                "Some apps draw buttons that accessibility can't see (canvas tools, games, some web toolbars). Vision reads the window in front of you on this Mac, never sending images anywhere, and adds labels for what it finds a moment after the others. It needs Screen Recording permission; Salad captures only that one window, only while labels are showing."
+                "Salad can find controls that apps don't expose to accessibility, adding labels for them a moment after the others. It needs Screen Recording, but captures only the front window, only while labels are showing. Images stay on your Mac."
             )
             .foregroundStyle(.secondary)
         }
@@ -49,7 +49,7 @@ struct VisionSettingsView: View {
             Text("Icon and button detector")
         } footer: {
             Text(
-                "Text recognition is built in. The detector (about 20 MB) also finds icon-only buttons, checkboxes and toggles. It's a separate download with its own license (AGPL-3.0), checked against its published checksum before installing."
+                "Text recognition is built in. The optional detector also finds icon-only buttons, checkboxes, and toggles. It's a separate download (about 20 MB, AGPL-3.0), verified against its published checksum before installing."
             )
             .foregroundStyle(.secondary)
         }
@@ -86,7 +86,7 @@ struct VisionSettingsView: View {
                 }
             }
         } else {
-            Text("Not published yet").foregroundStyle(.secondary)
+            Text("Not available yet").foregroundStyle(.secondary)
         }
     }
 

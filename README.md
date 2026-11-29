@@ -24,7 +24,7 @@ Free and open source (GPL-3.0). No trial, no license key, no telemetry.
 | Labels, search | Return again right after a click | Double-click |
 | Labels | ⌥⇧ + a label | Start a drag; then pick where to drop it |
 | Labels | `.` | Do the last action again on the same control |
-| Menu palette | letters, ↑↓, Return | Search the front app's menu commands and run one |
+| Menus | letters, ↑↓, Return | Search the front app's menu commands and run one |
 | Grid | q w e / a s d / z x c | Zoom into that part of the screen; Space click, ⇧Space right-click, Return double-click, Delete back |
 | Labels, search | Delete / Esc | Undo a letter / cancel |
 | Scroll | h j k l (hold) | Scroll left, down, up, right · add ⇧ to go faster |
@@ -38,9 +38,9 @@ Free and open source (GPL-3.0). No trial, no license key, no telemetry.
 Open them from the menu bar icon → **Settings…**. Everything applies immediately and is saved to `~/.config/salad/config.json`, which you can also edit by hand or keep in your dotfiles: changes to the file apply as soon as it's saved.
 
 - **Shortcuts** for labels, search and scrolling: any key combination, or a modifier tapped on its own (once or twice). Only ⇧⌘Space is set out of the box.
-- **Hyper key**: Caps Lock becomes ⌃⌥⇧⌘, so shortcuts like Hyper F never clash with other apps. Caps Lock goes back to normal when you turn it off or quit Salad.
+- **Hyper key**: Caps Lock becomes ⌃⌥⇧⌘, so shortcuts like Hyper F rarely conflict with other apps. Caps Lock goes back to normal when you turn it off or quit Salad.
 - **Labels**: the letters used, matching by key position on non-QWERTY layouts, and where labels sit.
-- **Appearance**: Classic, Dark, Light, High contrast and Glass themes, size, rounding, opacity.
+- **Appearance**: Classic, Dark, Light, High contrast and Glass themes, size, corner radius, opacity.
 - **Click chain**: labels come back after a click opens a menu (or after every click), so you can click through menus and dialogs in one go.
 - **Stable labels**: a control you clicked with a two-letter label keeps it next time. Rename or forget them in Settings.
 - **Stats** (off unless you turn them on): clicks, time saved and the apps you use Salad in most, kept only on your Mac.

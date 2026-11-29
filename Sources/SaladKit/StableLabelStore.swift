@@ -94,7 +94,7 @@ public final class StableLabelStore {
         guard label.allSatisfy({ alphabet.contains($0) }) else { return "Use only the label letters set above." }
         if let other = clash(label, in: bundleID, except: signature) {
             return
-                "Clashes with \"\(other.label.uppercased())\"\(other.name.map { " (\($0))" } ?? ""): no label may start another."
+                "Conflicts with \"\(other.label.uppercased())\"\(other.name.map { " (\($0))" } ?? "") — one label can't be the start of another."
         }
         guard var entry = apps[bundleID]?[signature] else { return "That label no longer exists." }
         entry.label = label

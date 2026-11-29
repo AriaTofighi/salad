@@ -155,7 +155,7 @@ public struct SettingsView: View {
 
     @ViewBuilder private var general: some View {
         Section {
-            Toggle("Open Salad when you log in", isOn: $launchAtLogin)
+            Toggle("Launch at login", isOn: $launchAtLogin)
                 .onAppear { launchAtLogin = context.isLaunchAtLoginEnabled() }
                 .onChange(of: launchAtLogin) { _, enabled in
                     guard enabled != context.isLaunchAtLoginEnabled() else { return }
@@ -167,8 +167,8 @@ public struct SettingsView: View {
             Button("Show Welcome Tour") { context.showTour() }
         }
         Section("Sounds") {
-            Toggle("Play a sound when Salad clicks", isOn: binding(\.sounds.clicks))
-            Toggle("Play a sound when a key does nothing", isOn: binding(\.sounds.warnings))
+            Toggle("Play sound when Salad clicks", isOn: binding(\.sounds.clicks))
+            Toggle("Play sound when a key does nothing", isOn: binding(\.sounds.warnings))
         }
     }
 
@@ -184,26 +184,26 @@ public struct SettingsView: View {
                 title: "Scroll", id: "scroll", shortcut: binding(\.shortcuts.scroll), recorder: recorder,
                 keyName: context.keyName)
             ShortcutField(
-                title: "Menu commands", id: "palette", shortcut: binding(\.shortcuts.palette), recorder: recorder,
+                title: "Menus", id: "palette", shortcut: binding(\.shortcuts.palette), recorder: recorder,
                 keyName: context.keyName)
             ShortcutField(
                 title: "Grid (click anywhere)", id: "grid", shortcut: binding(\.shortcuts.grid), recorder: recorder,
                 keyName: context.keyName)
         } footer: {
             Text(
-                "Click a shortcut, then press the new keys. Tap a modifier on its own (once or twice) to use it alone, press Delete to remove a shortcut, Esc to cancel. From label mode, / switches to search, Space to scrolling, , to menu commands and Tab to the grid, so these shortcuts are optional."
+                "Click a shortcut, then press the new keys. Tap a modifier once or twice to use it alone, Delete to clear, or Esc to cancel. In label mode, press / for Search, Space for Scroll, \",\" for Menus, or Tab for Grid, so these shortcuts are optional."
             )
             .foregroundStyle(.secondary)
         }
         Section {
-            Toggle("Use Caps Lock as a Hyper key (⌃⌥⇧⌘)", isOn: binding(\.hyperKey.enabled))
-            Toggle("Tapping Caps Lock on its own sends Esc", isOn: binding(\.hyperKey.tapSendsEscape))
+            Toggle("Use Caps Lock as Hyper (⌃⌥⇧⌘)", isOn: binding(\.hyperKey.enabled))
+            Toggle("Tap Caps Lock for Esc", isOn: binding(\.hyperKey.tapSendsEscape))
                 .disabled(!store.settings.hyperKey.enabled)
         } header: {
             Text("Hyper key")
         } footer: {
             Text(
-                "Hyper shortcuts never clash with other apps. Suggested: Hyper F for labels, Hyper S for search, Hyper J for scrolling, Hyper P for menu commands, Hyper G for the grid. Caps Lock goes back to normal when this is off or Salad quits."
+                "Hyper shortcuts rarely conflict with other apps. Caps Lock returns to normal when this is off or when Salad quits."
             )
             .foregroundStyle(.secondary)
         }
@@ -216,18 +216,18 @@ public struct SettingsView: View {
             if let problem = store.settings.labels.alphabetProblem {
                 Text(problem).foregroundStyle(.red).font(.caption)
             }
-            Toggle("Match keys by position, not by letter", isOn: binding(\.labels.matchPhysicalKeys))
-            Toggle("Label every visible window, not just the front one", isOn: binding(\.labels.allWindows))
+            Toggle("Match physical key positions", isOn: binding(\.labels.matchPhysicalKeys))
+            Toggle("Label all visible windows", isOn: binding(\.labels.allWindows))
             Picker("Label position", selection: binding(\.labels.position)) {
                 Text("Top left").tag(AppSettings.LabelPosition.topLeft)
-                Text("Left, centred").tag(AppSettings.LabelPosition.leftCenter)
-                Text("Centre").tag(AppSettings.LabelPosition.center)
+                Text("Left center").tag(AppSettings.LabelPosition.leftCenter)
+                Text("Center").tag(AppSettings.LabelPosition.center)
             }
         } header: {
             Text("Labels")
         } footer: {
             Text(
-                "Labels use these letters, the first ones most. \"Match by position\" keeps labels on the same physical keys as US QWERTY on other layouts."
+                "Labels use these letters, favoring the first ones. With physical key positions on, labels stay on the same keys as US QWERTY in other layouts."
             )
             .foregroundStyle(.secondary)
         }
@@ -241,26 +241,26 @@ public struct SettingsView: View {
             Text("Stable labels")
         } footer: {
             Text(
-                "After you click something with a label of two or more letters, it gets the same label next time. Change or remove remembered labels here; labels not used for 30 days are forgotten."
+                "After you click a control with a label of two or more letters, it keeps that label next time. Labels unused for 30 days are forgotten."
             )
             .foregroundStyle(.secondary)
         }
         Section {
-            Picker("Finding controls on web pages", selection: binding(\.clicking.webDetection)) {
+            Picker("Web page detection", selection: binding(\.clicking.webDetection)) {
                 Text("Fast").tag(DetectionMode.fast)
-                Text("Exhaustive").tag(DetectionMode.exhaustive)
+                Text("Thorough").tag(DetectionMode.exhaustive)
             }
             Picker("Show labels again after a click", selection: binding(\.clicking.clickChain)) {
                 Text("Never").tag(AppSettings.ClickChain.off)
                 Text("When a menu opens").tag(AppSettings.ClickChain.menus)
                 Text("Always").tag(AppSettings.ClickChain.always)
             }
-            Toggle("Put the pointer back after clicking", isOn: binding(\.clicking.restoreCursor))
+            Toggle("Restore pointer position", isOn: binding(\.clicking.restoreCursor))
         } header: {
             Text("Clicking")
         } footer: {
             Text(
-                "Showing labels again lets you click through menus and dialogs in one go; it stops at text fields and with Esc. Exhaustive also finds clickable things that aren't marked as buttons or links, but is slower on big pages. You can choose per app under Apps."
+                "Thorough also finds clickable controls that aren't marked as buttons or links, but is slower on large pages. You can override this per app under Apps. Showing labels again lets you click through menus and dialogs in one go; it stops at text fields or with Esc."
             )
             .foregroundStyle(.secondary)
         }
@@ -284,7 +284,7 @@ public struct SettingsView: View {
                 Text("Large").tag(AppSettings.LabelSize.large)
                 Text("Extra large").tag(AppSettings.LabelSize.extraLarge)
             }
-            LabeledContent("Rounding") {
+            LabeledContent("Corner radius") {
                 Slider(value: binding(\.appearance.cornerRadius), in: 0...9)
             }
             LabeledContent("Opacity") {
@@ -303,6 +303,7 @@ public struct SettingsView: View {
                 } maximumValueLabel: {
                     Image(systemName: "hare")
                 }
+                .labelsHidden()
             }
             LabeledContent("Speed with ⇧") {
                 Slider(value: binding(\.scrolling.dashSpeed), in: 150...8_000) {
@@ -312,10 +313,11 @@ public struct SettingsView: View {
                 } maximumValueLabel: {
                     Image(systemName: "hare")
                 }
+                .labelsHidden()
             }
         } footer: {
             Text(
-                "Holding ⇧ while scrolling uses the second speed. It can be slower than the first, for fine scrolling."
+                "Hold ⇧ while scrolling to use the second speed. You can set it slower than normal for fine scrolling."
             )
             .foregroundStyle(.secondary)
         }
@@ -323,22 +325,22 @@ public struct SettingsView: View {
 
     @ViewBuilder private var spaces: some View {
         Section {
-            Toggle("Show labels as soon as Mission Control opens", isOn: binding(\.missionControl.autoActivate))
+            Toggle("Show labels automatically", isOn: binding(\.missionControl.autoActivate))
         } footer: {
             Text(
-                "Labels go on every window and desktop, with each window's app icon. You can also press your label shortcut while Mission Control is open."
+                "Labels appear on every window and desktop, with each window's app icon. You can also press your label shortcut while Mission Control is open."
             )
             .foregroundStyle(.secondary)
         }
         Section {
-            Toggle("Switch desktops instantly with ⌃← and ⌃→", isOn: binding(\.missionControl.instantSpaceSwitching))
+            Toggle("Instant desktop switching (⌃← / ⌃→)", isOn: binding(\.missionControl.instantSpaceSwitching))
                 .disabled(!context.instantSpacesSupported)
         } header: {
             Text("Spaces (experimental)")
         } footer: {
             Text(
                 context.instantSpacesSupported
-                    ? "Skips the slide animation by sending macOS a very fast swipe. It relies on undocumented behaviour: if it stops working after a macOS update, the keys go back to macOS's usual switching."
+                    ? "Skips the slide animation. If a macOS update breaks it, ⌃← / ⌃→ fall back to normal switching."
                     : "Not available on this version of macOS yet."
             )
             .foregroundStyle(.secondary)
@@ -354,7 +356,6 @@ public struct SettingsView: View {
                 HStack {
                     Text(context.appName(bundleID))
                     Spacer()
-                    Text(bundleID).foregroundStyle(.secondary).font(.caption)
                     Button {
                         store.update { $0.apps.ignored.removeAll { $0 == bundleID } }
                     } label: {
@@ -362,6 +363,7 @@ public struct SettingsView: View {
                     }
                     .buttonStyle(.borderless)
                 }
+                .help(bundleID)
             }
             Button("Add App…") {
                 for bundleID in Self.chooseApps() where !store.settings.apps.ignored.contains(bundleID) {
@@ -371,7 +373,7 @@ public struct SettingsView: View {
         } header: {
             Text("Ignored apps")
         } footer: {
-            Text("In these apps Salad's shortcuts go to the app instead, and no mode starts.")
+            Text("Salad stays inactive in these apps and passes all shortcuts through.")
                 .foregroundStyle(.secondary)
         }
         Section {
@@ -408,7 +410,7 @@ public struct SettingsView: View {
                 Button("Reset to Defaults", role: .destructive) { store.resetToDefaults() }
             }
         } footer: {
-            Text("Edits to this file apply as soon as it's saved, so it can live in your dotfiles.")
+            Text("Changes apply as soon as the file is saved, so you can manage it in your dotfiles.")
                 .foregroundStyle(.secondary)
         }
     }
@@ -453,7 +455,7 @@ public struct SettingsView: View {
             try store.importData(data)
         } catch {
             let alert = NSAlert()
-            alert.messageText = "That file isn't a Salad settings file."
+            alert.messageText = "Couldn't import settings."
             alert.informativeText = error.localizedDescription
             alert.runModal()
         }
@@ -473,14 +475,14 @@ private struct AppOverrideRow: View {
             Picker("Web pages", selection: detection) {
                 Text("Default").tag(DetectionMode?.none)
                 Text("Fast").tag(DetectionMode?.some(.fast))
-                Text("Exhaustive").tag(DetectionMode?.some(.exhaustive))
+                Text("Thorough").tag(DetectionMode?.some(.exhaustive))
             }
             .labelsHidden()
             .frame(width: 120)
             Toggle("Vision", isOn: visionBinding)
-                .help("Use vision in this app even when it's off globally")
+                .help("Use Vision in this app even when it's off globally")
             Toggle("Mouse clicks", isOn: mouse)
-                .help("Click with the mouse even where the app offers an accessibility press")
+                .help("Send a mouse click instead of an accessibility action")
             Button {
                 store.update { $0.apps.overrides[bundleID] = nil }
             } label: {

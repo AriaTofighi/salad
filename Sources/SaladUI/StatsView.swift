@@ -20,7 +20,7 @@ struct StatsView: View {
         let days = stats.lastDays(window)
         let total = stats.total(lastDays: window)
         Section {
-            Toggle("Keep usage stats on this Mac", isOn: enabled)
+            Toggle("Keep usage stats", isOn: enabled)
         } footer: {
             Text("Counts how often you use Salad and in which apps. Stored only on this Mac, never sent anywhere.")
                 .foregroundStyle(.secondary)
@@ -70,7 +70,7 @@ struct StatsView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Clicks per day")
                 .font(.headline)
-            Text(selected.map { "\($0.date.formatted(.dateTime.month().day())): \($0.day.clicks) clicks" } ?? " ")
+            Text(selected.map { "\($0.date.formatted(.dateTime.month().day())): \(clickCount($0.day.clicks))" } ?? " ")
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(.secondary)
             Chart(days, id: \.date) { entry in
@@ -80,7 +80,7 @@ struct StatsView: View {
                 .foregroundStyle(series.opacity(selected == nil || selected?.date == entry.date ? 1 : 0.45))
                 .cornerRadius(3)
                 .accessibilityLabel(entry.date.formatted(.dateTime.month().day()))
-                .accessibilityValue("\(entry.day.clicks) clicks")
+                .accessibilityValue(clickCount(entry.day.clicks))
             }
             .chartXSelection(value: $selectedDay)
             .chartXAxis {
@@ -97,6 +97,10 @@ struct StatsView: View {
             .frame(height: 170)
         }
         .padding(.top, 6)
+    }
+
+    private func clickCount(_ count: Int) -> String {
+        count == 1 ? "1 click" : "\(count) clicks"
     }
 
     private func timeSaved(clicks: Int) -> String {

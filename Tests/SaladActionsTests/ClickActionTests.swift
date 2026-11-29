@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import CoreGraphics
+import SaladKit
 import Testing
 
 @testable import SaladActions
@@ -15,6 +16,7 @@ struct ClickActionTests {
             (.maskCommand, .commandClick),
             (.maskAlternate, .hover),
             (.maskControl, .focus),
+            (CGEventFlags([.maskAlternate, .maskShift]), .drag),
         ])
     func mapping(flags: CGEventFlags, expected: ClickAction) {
         #expect(ClickAction.forConfirm(modifiers: flags) == expected)
@@ -71,5 +73,25 @@ struct ScrollPhysicsTests {
         #expect(ScrollDirection.up.vector.dy == -1)
         #expect(ScrollDirection.right.vector.dx == 1)
         #expect(ScrollDirection.left.vector.dx == -1)
+    }
+}
+
+@Suite("GridGeometry")
+struct GridGeometryTests {
+    let screen = CGRect(x: 0, y: 0, width: 900, height: 600)
+
+    @Test("cells go row by row from the top-left")
+    func cells() {
+        #expect(GridGeometry.cell(0, of: screen) == CGRect(x: 0, y: 0, width: 300, height: 200))
+        #expect(GridGeometry.cell(4, of: screen) == CGRect(x: 300, y: 200, width: 300, height: 200))
+        #expect(GridGeometry.cell(8, of: screen) == CGRect(x: 600, y: 400, width: 300, height: 200))
+    }
+
+    @Test("zooming three times reaches a small target")
+    func zoom() {
+        var rect = screen
+        for _ in 0..<3 { rect = GridGeometry.cell(4, of: rect) }
+        #expect(rect.width < 40 && rect.height < 30)
+        #expect(rect.center == screen.center)
     }
 }

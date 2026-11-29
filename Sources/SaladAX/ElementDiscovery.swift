@@ -29,7 +29,7 @@ public final class ElementDiscovery: Sendable {
         case nothing = "nothing (no window)"
     }
 
-    private let pool: AXWorkerPool
+    let pool: AXWorkerPool
 
     public init(pool: AXWorkerPool) {
         self.pool = pool

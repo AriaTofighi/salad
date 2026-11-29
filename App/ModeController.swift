@@ -6,6 +6,7 @@ import SaladActions
 import SaladHints
 import SaladInput
 import SaladKit
+import SaladMenus
 import SaladOverlay
 import SaladSearch
 import SaladSpaces
@@ -15,7 +16,7 @@ import SaladVision
 /// Runs label mode (PLAN.md F1) and search mode (F2), and performs the actions they pick (F3).
 ///
 /// - **Label mode**: the hotkey labels every actionable element; typing a label acts on it.
-///   `/` switches to search.
+///   `/` switches to search, Space to scrolling, `,` to the menu command palette, Tab to the grid.
 /// - **Search mode**: typing filters elements by their text; the best match is focused (green
 ///   ring), Tab/↓/⌃N and ⇧Tab/↑/⌃P move the focus, Shift+label jumps to a match, Return acts.
 ///
@@ -27,6 +28,8 @@ final class ModeController {
         case labels
         case search
         case scroll
+        case palette
+        case grid
     }
 
     private enum State {
@@ -36,6 +39,26 @@ final class ModeController {
         case labels(LabelSession)
         case search(SearchSession)
         case scroll(ScrollSession)
+        case palette(PaletteSession)
+        case grid(GridSession)
+    }
+
+    private struct GridSession {
+        /// The current cell (AX coordinates); the grid divides it into 3×3.
+        var rect: CGRect
+        /// Earlier cells, for Delete (zoom back out).
+        var history: [CGRect] = []
+        var target: CGPoint { rect.center }
+    }
+
+    private struct PaletteSession {
+        let pid: pid_t
+        var commands: [MenuCommand] = []
+        var index = SearchIndex(fields: [])
+        var query = ""
+        /// Indices into `commands`, best match first.
+        var results: [Int] = []
+        var selected = 0
     }
 
     private struct ScrollSession {
@@ -50,6 +73,12 @@ final class ModeController {
         let pid: pid_t
         let elements: [UIElementSnapshot]
         var matcher: LabelMatcher
+        /// The app of each element, when labels span several apps' windows.
+        var elementPIDs: [pid_t]?
+
+        func pid(of index: Int) -> pid_t {
+            elementPIDs.map { $0[index] } ?? pid
+        }
     }
 
     private struct SearchSession {
@@ -95,6 +124,11 @@ final class ModeController {
     private let stats: StatsStore
     private let missionControl: MissionControlDiscovery
     private let vision: VisionEngine
+    private let pool: AXWorkerPool
+    private let paletteModel = PaletteModel()
+    private lazy var palettePanel = FloatingPanel(rootView: PaletteView(model: paletteModel))
+    /// Menu indexes by app, reused for a minute.
+    private var menuCache: [pid_t: (at: ContinuousClock.Instant, commands: [MenuCommand])] = [:]
     /// Kept up to date by the Mission Control watcher.
     private(set) var missionControlOpen = false
     private lazy var secureCapture = SecureInputCapture { [weak self] key in self?.handle(key) }
@@ -110,6 +144,10 @@ final class ModeController {
 
     private var state = State.idle
     private var activationObserver: NSObjectProtocol?
+    /// A drag waiting for its drop target: where it started, in which app.
+    private var pendingDrag: (from: CGPoint, pid: pid_t)?
+    /// The last action, for `.` (repeat) in label mode.
+    private var lastAction: (action: ClickAction, target: UIElementSnapshot, pid: pid_t)?
     /// After a mouse click, Return within the double-click interval sends the second click.
     private var pendingDouble: (target: UIElementSnapshot, pid: pid_t, deadline: ContinuousClock.Instant)?
 
@@ -118,7 +156,7 @@ final class ModeController {
         keyTap: KeyTap, layout: KeyboardLayout, discovery: ElementDiscovery, overlay: OverlayController,
         clicker: Clicker, scrollFinder: ScrollAreaFinder, scroller: Scroller, profiles: AppProfiles,
         enabler: AccessibilityEnabler, feedback: Feedback, stableLabels: StableLabelStore, stats: StatsStore,
-        missionControl: MissionControlDiscovery, vision: VisionEngine,
+        missionControl: MissionControlDiscovery, vision: VisionEngine, pool: AXWorkerPool,
         canStart: @escaping () -> Bool
     ) {
         self.keyTap = keyTap
@@ -136,6 +174,7 @@ final class ModeController {
         self.stats = stats
         self.missionControl = missionControl
         self.vision = vision
+        self.pool = pool
 
         // Switching apps mid-mode makes the labels meaningless.
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -145,6 +184,7 @@ final class ModeController {
             MainActor.assumeIsolated {
                 // Salad itself becomes active while reading keys during Secure Input; that's no switch.
                 guard app?.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+                self?.pendingDrag = nil
                 self?.dismiss(reason: "app switched")
             }
         }
@@ -161,11 +201,16 @@ final class ModeController {
         switch state {
         case .idle where kind == .labels && missionControlOpen:
             startMissionControl()
+        case .idle where kind == .palette:
+            activatePalette()
+        case .idle where kind == .grid:
+            activateGrid()
         case .idle:
             activate(kind)
         case .discovering(let running, _, _) where running == kind:
             dismiss(reason: "toggled off")
-        case .labels where kind == .labels, .search where kind == .search, .scroll where kind == .scroll:
+        case .labels where kind == .labels, .search where kind == .search, .scroll where kind == .scroll,
+            .palette where kind == .palette, .grid where kind == .grid:
             dismiss(reason: "toggled off")
         default:
             let pid = currentPID
@@ -185,6 +230,8 @@ final class ModeController {
         case .labels(let session): session.pid
         case .search(let session): session.pid
         case .scroll(let session): session.pid
+        case .palette(let session): session.pid
+        case .grid: NSWorkspace.shared.frontmostApplication?.processIdentifier
         }
     }
 
@@ -212,6 +259,7 @@ final class ModeController {
     // MARK: Activation
 
     private func activate(_ kind: Kind) {
+        pendingDrag = nil  // a fresh start, not a drop
         guard canStart() else { return }
         guard let app = NSWorkspace.shared.frontmostApplication,
             app.processIdentifier != ProcessInfo.processInfo.processIdentifier || allowsOwnWindows, !isIgnored(app)
@@ -219,6 +267,9 @@ final class ModeController {
         if SecureInput.isEnabled {
             // The tap can't see keys now; read them through Salad's own window instead.
             secureCapture.begin(returningTo: app)
+        }
+        if kind == .labels, settings.labels.allWindows {
+            return startAllWindows(front: app.processIdentifier)
         }
         startDiscovery(kind, pid: app.processIdentifier, appName: app.localizedName ?? app.bundleIdentifier ?? "app")
     }
@@ -292,8 +343,8 @@ final class ModeController {
             recompute(&session)
             showPill(for: session)
             state = .search(session)
-        case .scroll:
-            return
+        case .scroll, .palette, .grid:
+            return  // these don't come through element discovery
         }
 
         if !chained { stats.record(kind == .search ? .search : .labels) }
@@ -423,6 +474,10 @@ final class ModeController {
             if key.isDown { processSearch(key, in: &session) }
         case .scroll(var session):
             processScroll(key, in: &session)
+        case .palette(var session):
+            if key.isDown { processPalette(key, in: &session) }
+        case .grid(var session):
+            if key.isDown { processGrid(key, in: &session) }
         }
     }
 
@@ -505,7 +560,10 @@ final class ModeController {
     }
 
     private func processLabels(_ key: KeyInput, in session: inout LabelSession) {
-        if key.keyCode == KeyCode.escape { return dismiss(reason: "escape") }
+        if key.keyCode == KeyCode.escape {
+            pendingDrag = nil
+            return dismiss(reason: "escape")
+        }
 
         switch key.keyCode {
         case KeyCode.delete:
@@ -518,10 +576,16 @@ final class ModeController {
             overlay.hide()
             let app = NSRunningApplication(processIdentifier: session.pid)
             return startDiscovery(.scroll, pid: session.pid, appName: app?.localizedName ?? "app")
+        case KeyCode.tab where key.modifiers.isEmpty && !key.isRepeat:
+            // Tab switches to the grid, for clicking something that has no label.
+            dismiss(reason: "switching to grid")
+            return activateGrid()
         case KeyCode.space, KeyCode.returnKey, KeyCode.keypadEnter:
             if !session.matcher.typed.isEmpty, let only = session.matcher.onlyCandidate {
                 remember(only, in: session)
-                act(ClickAction.forConfirm(modifiers: key.modifiers), on: session.elements[only], pid: session.pid)
+                act(
+                    ClickAction.forConfirm(modifiers: key.modifiers), on: session.elements[only],
+                    pid: session.pid(of: only))
             }
             return
         default:
@@ -529,6 +593,18 @@ final class ModeController {
         }
 
         guard !key.isRepeat, let character = layout.character(for: key.keyCode) else { return }
+
+        // `,` switches to the menu command palette for this app.
+        if character == ",", key.modifiers.isEmpty {
+            dismiss(reason: "switching to menu commands")
+            return activatePalette()
+        }
+
+        // `.` repeats the last action on the same control.
+        if character == ".", key.modifiers.isEmpty {
+            guard let last = lastAction, last.pid == session.pid else { return feedback.warning() }
+            return act(last.action, on: last.target, pid: last.pid)
+        }
 
         // `/` switches to search, with text collected for this app.
         if character == "/", key.modifiers.isEmpty {
@@ -542,7 +618,9 @@ final class ModeController {
         case .matched(let index):
             // Modifiers held on the last letter pick the action, e.g. ⇧ for right-click.
             remember(index, in: session)
-            act(ClickAction.forConfirm(modifiers: key.modifiers), on: session.elements[index], pid: session.pid)
+            act(
+                ClickAction.forConfirm(modifiers: key.modifiers), on: session.elements[index],
+                pid: session.pid(of: index))
         case .narrowed:
             state = .labels(session)
             overlay.update(typed: session.matcher.typed)
@@ -687,6 +765,260 @@ final class ModeController {
         inspector.show(topCenter: CGPoint(x: cocoa.midX, y: cocoa.minY - 10))
     }
 
+    // MARK: All windows
+
+    /// Labels every visible window, front to back, leaving out what's hidden behind other
+    /// windows (PLAN.md X8).
+    private func startAllWindows(front: pid_t) {
+        guard let visibleArea = Self.visibleArea() else { return }
+        pendingDouble = nil
+        keyTap.disarm()
+        keyTap.isCapturing = true
+        let ignored = Set(
+            NSWorkspace.shared.runningApplications.filter { isIgnored($0) }.map(\.processIdentifier))
+        let windows = AllWindows.visibleWindows(excluding: ignored)
+        let started = ContinuousClock.now
+
+        let task = Task { [discovery] in
+            // One task per app: apps answer in parallel, each on its own queue.
+            let byApp = Dictionary(grouping: windows, by: \.pid)
+            var found: [(element: UIElementSnapshot, pid: pid_t, order: Int)] = []
+            await withTaskGroup(of: [(UIElementSnapshot, pid_t, Int)].self) { group in
+                for (pid, appWindows) in byApp {
+                    group.addTask {
+                        let lists = await discovery.discover(
+                            pid: pid, windowFrames: appWindows.map(\.frame), visibleArea: visibleArea)
+                        return zip(appWindows, lists).flatMap { window, elements in
+                            elements.map { ($0, pid, window.order) }
+                        }
+                    }
+                }
+                for await batch in group { found += batch.map { ($0.0, $0.1, $0.2) } }
+            }
+            let visible = found.filter { !AllWindows.isCovered($0.element.frame.center, order: $0.order, in: windows) }
+            self.presentAllWindows(visible.map { ($0.element, $0.pid) }, front: front, started: started)
+        }
+        state = .discovering(.labels, task: task, pending: [])
+    }
+
+    private func presentAllWindows(
+        _ found: [(element: UIElementSnapshot, pid: pid_t)], front: pid_t, started: ContinuousClock.Instant
+    ) {
+        guard case .discovering(.labels, _, let pending) = state else { return }
+        guard !found.isEmpty else { return dismissEmpty() }
+        let ordered = found.sorted { a, b in
+            let bandA = Int(a.element.frame.minY / 8)
+            let bandB = Int(b.element.frame.minY / 8)
+            return bandA != bandB ? bandA < bandB : a.element.frame.minX < b.element.frame.minX
+        }
+        let elements = ordered.map(\.element)
+        let labels = generator.labels(count: elements.count)
+        overlay.show(zip(labels, elements).map { OverlayController.Item(label: $0, axFrame: $1.frame) })
+        state = .labels(
+            LabelSession(
+                pid: front, elements: elements, matcher: LabelMatcher(labels: labels), elementPIDs: ordered.map(\.pid)))
+        stats.record(.labels)
+        Log.modes.info(
+            "All windows: \(elements.count, privacy: .public) elements in \(Set(ordered.map(\.pid)).count, privacy: .public) apps, \(Self.ms(ContinuousClock.now - started), privacy: .public) ms"
+        )
+        for key in pending { handle(key) }
+    }
+
+    // MARK: Menu command palette
+
+    /// Search every menu command of the front app and run it (PLAN.md §4.12, X2).
+    private func activatePalette() {
+        guard canStart() else { return }
+        guard let app = NSWorkspace.shared.frontmostApplication,
+            app.processIdentifier != ProcessInfo.processInfo.processIdentifier, !isIgnored(app)
+        else { return }
+        let pid = app.processIdentifier
+        if SecureInput.isEnabled { secureCapture.begin(returningTo: app) }
+        keyTap.isCapturing = true
+
+        var session = PaletteSession(pid: pid)
+        paletteModel.appName = app.localizedName ?? "this app"
+        paletteModel.query = ""
+        paletteModel.rows = []
+        paletteModel.selected = 0
+        if let cached = menuCache[pid], ContinuousClock.now - cached.at < .seconds(60) {
+            loadCommands(cached.commands, into: &session)
+        } else {
+            paletteModel.isIndexing = true
+            paletteModel.total = 0
+            Task { [pool] in
+                let result = await pool.run(pid: pid) { MenuIndexer.index(pid: pid) }
+                self.menusIndexed(result, pid: pid)
+            }
+        }
+        state = .palette(session)
+        if let screen = NSScreen.main {
+            palettePanel.show(topCenter: CGPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.maxY - 120))
+        }
+        stats.record(.search)
+    }
+
+    private func menusIndexed(_ result: MenuIndexer.Result, pid: pid_t) {
+        menuCache[pid] = (.now, result.commands)
+        Log.modes.info(
+            "Palette: \(result.commands.count, privacy: .public) menu commands in \(Self.ms(result.duration), privacy: .public) ms\(result.partial ? " (partial)" : "", privacy: .public)"
+        )
+        guard case .palette(var session) = state, session.pid == pid else { return }
+        loadCommands(result.commands, into: &session)
+        state = .palette(session)
+    }
+
+    private func loadCommands(_ commands: [MenuCommand], into session: inout PaletteSession) {
+        session.commands = commands
+        let fields = commands.map { command in
+            [
+                SearchIndex.Field(command.title, weight: 1),
+                SearchIndex.Field(command.path.joined(separator: " "), weight: 0.75),
+            ]
+        }
+        // Enabled commands first, then menu order.
+        let order = commands.indices.map { Double($0) + (commands[$0].isEnabled ? 0 : 100_000) }
+        session.index = SearchIndex(fields: fields, tieBreakers: order)
+        paletteModel.isIndexing = false
+        paletteModel.total = commands.count
+        updatePalette(&session)
+    }
+
+    private func updatePalette(_ session: inout PaletteSession) {
+        if session.query.trimmingCharacters(in: .whitespaces).isEmpty {
+            session.results = session.commands.indices.filter { session.commands[$0].isEnabled }
+        } else {
+            session.results = session.index.search(session.query)
+        }
+        session.selected = min(session.selected, max(session.results.count - 1, 0))
+        renderPalette(session)
+    }
+
+    private func renderPalette(_ session: PaletteSession) {
+        // Show a window of ten rows around the selection.
+        let start = max(0, min(session.selected - 4, session.results.count - 10))
+        let visible = session.results.dropFirst(start).prefix(10)
+        paletteModel.query = session.query
+        paletteModel.rows = visible.map { index in
+            let command = session.commands[index]
+            return PaletteModel.Row(
+                id: index, path: command.path, shortcut: command.shortcut, isEnabled: command.isEnabled)
+        }
+        paletteModel.selected = session.selected - start
+        palettePanel.refit()
+    }
+
+    private func processPalette(_ key: KeyInput, in session: inout PaletteSession) {
+        if key.keyCode == KeyCode.escape { return dismiss(reason: "escape") }
+        let modifiers = key.modifiers
+        func move(_ step: Int) {
+            guard !session.results.isEmpty else { return feedback.warning() }
+            let count = session.results.count
+            session.selected = ((session.selected + step) % count + count) % count
+            state = .palette(session)
+            renderPalette(session)
+        }
+
+        switch key.keyCode {
+        case KeyCode.returnKey, KeyCode.keypadEnter:
+            guard session.results.indices.contains(session.selected) else { return feedback.warning() }
+            let command = session.commands[session.results[session.selected]]
+            let pid = session.pid
+            dismiss(reason: "menu command")
+            Log.modes.info("Menu command: \(command.path.joined(separator: " > "), privacy: .private)")
+            let element = command.element
+            pool.perform(pid: pid) { element.perform("AXPress") }
+            feedback.click()
+            stats.recordClick(bundleID: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier)
+            return
+        case KeyCode.tab: return move(modifiers.contains(.maskShift) ? -1 : 1)
+        case KeyCode.downArrow: return move(1)
+        case KeyCode.upArrow: return move(-1)
+        case KeyCode.delete:
+            if modifiers.contains(.maskCommand) || modifiers.contains(.maskAlternate) {
+                session.query = ""
+            } else if !session.query.isEmpty {
+                session.query.removeLast()
+            }
+        case KeyCode.space where modifiers.isEmpty:
+            session.query.append(" ")
+        default:
+            guard let character = layout.character(for: key.keyCode) else { return }
+            if modifiers == [.maskControl] {
+                if character == "n" { return move(1) }
+                if character == "p" { return move(-1) }
+                return
+            }
+            if modifiers == [.maskShift], let shifted = layout.shiftedCharacter(for: key.keyCode) {
+                session.query.append(shifted)
+            } else if modifiers.isEmpty {
+                session.query.append(character)
+            } else {
+                return
+            }
+        }
+        session.selected = 0
+        updatePalette(&session)
+        state = .palette(session)
+    }
+
+    // MARK: Grid
+
+    /// Keys of the 3×3 grid by physical position (US QWERTY q w e / a s d / z x c), so it works
+    /// the same on every layout.
+    static let gridKeyCodes: [CGKeyCode] = [12, 13, 14, 0, 1, 2, 6, 7, 8]
+
+    /// Click anywhere: a 3×3 grid that zooms into a cell with each key (PLAN.md §4.13, X3).
+    private func activateGrid() {
+        guard canStart(), let space = CoordinateSpace.current() else { return }
+        let pointer = CGEvent(source: nil)?.location ?? .zero
+        let screen =
+            NSScreen.screens.first { space.axRect(fromCocoa: $0.frame).contains(pointer) } ?? NSScreen.main
+        guard let screen else { return }
+        if SecureInput.isEnabled { secureCapture.begin(returningTo: NSWorkspace.shared.frontmostApplication) }
+        keyTap.isCapturing = true
+        let session = GridSession(rect: space.axRect(fromCocoa: screen.frame))
+        state = .grid(session)
+        renderGrid(session)
+    }
+
+    private func renderGrid(_ session: GridSession) {
+        let keys = Self.gridKeyCodes.map { layout.characters[$0].map { String($0).uppercased() } ?? "?" }
+        overlay.showGrid(session.rect, keys: keys)
+    }
+
+    private func processGrid(_ key: KeyInput, in session: inout GridSession) {
+        switch key.keyCode {
+        case KeyCode.escape:
+            return dismiss(reason: "escape")
+        case KeyCode.delete:
+            guard let previous = session.history.popLast() else { return dismiss(reason: "grid closed") }
+            session.rect = previous
+        case KeyCode.space:
+            let target = session.target
+            dismiss(reason: "grid click")
+            let button: CGMouseButton = key.modifiers.contains(.maskShift) ? .right : .left
+            Clicker.mouse(at: target, button: button, clickState: 1, flags: [], restore: false)
+            feedback.click()
+            return
+        case KeyCode.returnKey, KeyCode.keypadEnter:
+            let target = session.target
+            dismiss(reason: "grid double-click")
+            Clicker.mouse(at: target, button: .left, clickState: 1, flags: [], restore: false)
+            Clicker.mouse(at: target, button: .left, clickState: 2, flags: [], restore: false)
+            feedback.click()
+            return
+        default:
+            guard let cell = Self.gridKeyCodes.firstIndex(of: key.keyCode), !key.isRepeat else { return }
+            guard session.rect.width > 6 || session.rect.height > 6 else { return feedback.warning() }
+            session.history.append(session.rect)
+            session.rect = GridGeometry.cell(cell, of: session.rect)
+        }
+        Clicker.move(to: session.target)
+        state = .grid(session)
+        renderGrid(session)
+    }
+
     // MARK: Mission Control
 
     /// Mission Control opened: label its thumbnails right away, if the user wants that.
@@ -777,7 +1109,7 @@ final class ModeController {
 
     /// Remembers the label an element was clicked with.
     private func remember(_ index: Int, in session: LabelSession) {
-        guard settings.labels.stableLabels,
+        guard settings.labels.stableLabels, session.elementPIDs == nil,
             let bundleID = NSRunningApplication(processIdentifier: session.pid)?.bundleIdentifier
         else { return }
         let element = session.elements[index]
@@ -791,6 +1123,25 @@ final class ModeController {
     // MARK: Acting
 
     private func act(_ action: ClickAction, on target: UIElementSnapshot, pid: pid_t) {
+        // A drag in progress: whatever was picked is where it drops.
+        if let drag = pendingDrag {
+            pendingDrag = nil
+            dismiss(reason: "drop")
+            Log.modes.info("drag: drop on \(target.role, privacy: .public)")
+            let end = target.frame.center
+            Task { await Clicker.drag(from: drag.from, to: end) }
+            feedback.click()
+            return
+        }
+        if action == .drag {
+            // Pick the drop target with a fresh set of labels in the same app.
+            pendingDrag = (target.frame.center, pid)
+            dismiss(reason: "drag started")
+            let app = NSRunningApplication(processIdentifier: pid)
+            startDiscovery(.labels, pid: pid, appName: app?.localizedName ?? "app", chained: true)
+            return
+        }
+        lastAction = (action, target, pid)
         dismiss(reason: action.rawValue)
         Log.modes.info("\(action.rawValue, privacy: .public): \(target.role, privacy: .public)")
         let method = clicker.perform(action, on: target, pid: pid, preferMouse: preferMouse)
@@ -852,6 +1203,7 @@ final class ModeController {
         pill.hide()
         inspector.hide()
         scrollHint.hide()
+        palettePanel.hide()
         scroller.end()
         keyTap.isCapturing = false
         secureCapture.end()

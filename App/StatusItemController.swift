@@ -94,6 +94,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.addItem(modeItem("Show Labels", .labels))
         menu.addItem(modeItem("Search Controls", .search))
         menu.addItem(modeItem("Scroll", .scroll))
+        menu.addItem(modeItem("Search Menus", .palette))
+        menu.addItem(modeItem("Grid", .grid))
         menu.addItem(.separator())
         let pause = item(actions.isPaused() ? "Resume Salad" : "Pause Salad", #selector(togglePause))
         menu.addItem(pause)

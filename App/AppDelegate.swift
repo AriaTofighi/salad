@@ -38,9 +38,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var onboardingWindow: NSWindow?
     private var settingsWindow: NSWindow?
     private var tourWindow: NSWindow?
+    private var inspectorWindow: NSWindow?
     private let tour = OnboardingModel()
     private static let tourCompletedKey = "onboardingCompleted"
     private var isPaused = false
+    /// The last app other than Salad that was active, for URL commands that activate Salad.
+    private var lastOtherApp: NSRunningApplication?
     private var hyperApplied: Bool?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -112,6 +115,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if hyperApplied == true { HyperKeyMapping.disable() }
     }
 
+    // MARK: URLs
+
+    /// `salad://labels`, `search`, `scroll`, `palette`, `grid`, `settings`, `pause`, `resume`,
+    /// `tour` (PLAN.md X7), for Shortcuts, launchers, scripts and the `salad` command.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls where url.scheme == "salad" {
+            handle(command: url.host ?? url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
+        }
+    }
+
+    private func handle(command: String) {
+        Log.app.info("URL command: \(command, privacy: .public)")
+        let kind: ModeController.Kind? =
+            switch command {
+            case "labels": .labels
+            case "search": .search
+            case "scroll": .scroll
+            case "palette", "menus": .palette
+            case "grid": .grid
+            default: nil
+            }
+        if let kind {
+            guard !isPaused else { return }
+            // Opening a URL can make Salad the active app; the mode belongs to the app before it.
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,
+                let previous = lastOtherApp, !previous.isTerminated
+            {
+                previous.activate()
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) { [weak self] in
+                    self?.modes?.trigger(kind)
+                }
+            } else {
+                modes?.trigger(kind)
+            }
+            return
+        }
+        switch command {
+        case "settings": showSettings()
+        case "tour": showTour()
+        case "pause": if !isPaused { togglePause() }
+        case "resume": if isPaused { togglePause() }
+        default: Log.app.notice("Unknown URL command: \(command, privacy: .public)")
+        }
+    }
+
     // MARK: Modes and shortcuts
 
     private func setUpModes() {
@@ -141,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             keyTap: tap, layout: layout, discovery: discovery, overlay: OverlayController(),
             clicker: Clicker(pool: pool), scrollFinder: ScrollAreaFinder(pool: pool), scroller: Scroller(pool: pool),
             profiles: profiles, enabler: enabler, feedback: feedback, stableLabels: stableLabels, stats: stats,
-            missionControl: MissionControlDiscovery(pool: pool), vision: vision,
+            missionControl: MissionControlDiscovery(pool: pool), vision: vision, pool: pool,
             canStart: { [weak self] in self?.ensureReady() ?? false })
 
         router = ShortcutRouter(keyTap: tap) { [weak self] action in
@@ -150,6 +198,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .labels: self.modes?.trigger(.labels)
             case .search: self.modes?.trigger(.search)
             case .scroll: self.modes?.trigger(.scroll)
+            case .palette: self.modes?.trigger(.palette)
+            case .grid: self.modes?.trigger(.grid)
             }
         }
         recorder.setRecordingHandler { [weak self] recording in self?.router?.isSuspended = recording }
@@ -187,6 +237,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .labels: shortcuts.labels
             case .search: shortcuts.search
             case .scroll: shortcuts.scroll
+            case .palette: shortcuts.palette
+            case .grid: shortcuts.grid
             }
         return shortcut?.displayName(keyName: layout.displayName(for:))
     }
@@ -243,6 +295,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
                 MainActor.assumeIsolated {
                     self?.updateFrontmostIgnored()
+                    if let app, app.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+                        self?.lastOtherApp = app
+                    }
                     if let app { self?.warmUp(app) }
                     // Keep the capturable window list fresh, so capture never waits for it.
                     if let self, self.settings?.settings.vision.enabled == true, WindowCapture.hasPermission {
@@ -329,7 +384,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     guard let self, let current = self.settings?.settings.vision else { return }
                     self.detectorLoaded = nil
                     self.applyVision(current)
-                })
+                },
+                openInspector: { [weak self] in self?.showInspector() })
             let window = NSWindow(
                 contentViewController: NSHostingController(
                     rootView: SettingsView(
@@ -347,6 +403,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
     }
 
+    /// The accessibility inspector (PLAN.md X11).
+    private func showInspector() {
+        if inspectorWindow == nil {
+            let view = AXInspectorView(initialApp: lastOtherApp) { [pool] pid in
+                let area = ModeController.visibleArea() ?? .infinite
+                return await pool.run(pid: pid) { InspectorWalker.inspect(pid: pid, visibleArea: area) }
+            }
+            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+            window.title = "Accessibility Inspector"
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            window.isReleasedWhenClosed = false
+            inspectorWindow = window
+        }
+        inspectorWindow?.center()
+        inspectorWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+
     /// The welcome tour (PLAN.md §4.15). Shown once; reopened from Settings → General.
     private func showTour() {
         onboardingWindow?.close()
@@ -360,6 +434,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 settings.shortcuts.labels = .chord(keyCode: 3, modifiers: .hyper)  // F
                 settings.shortcuts.search = .chord(keyCode: 1, modifiers: .hyper)  // S
                 settings.shortcuts.scroll = .chord(keyCode: 38, modifiers: .hyper)  // J
+                settings.shortcuts.palette = .chord(keyCode: 35, modifiers: .hyper)  // P
+                settings.shortcuts.grid = .chord(keyCode: 5, modifiers: .hyper)  // G
             }
         }
         tour.openSettings = { [weak self] in self?.showSettings() }

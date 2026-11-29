@@ -103,7 +103,7 @@ public struct OnboardingView: View {
             Text("Your shortcut")
                 .font(.title2.weight(.semibold))
             Text(
-                "Press **\(model.labelShortcutText)** in any app to show labels. From there, **/** searches controls by name and **Space** scrolls."
+                "Press **\(model.labelShortcutText)** in any app to show labels. From there, **/** searches controls by name, **Space** scrolls, **,** searches menu commands and **Tab** opens a grid to click anywhere."
             )
             .fixedSize(horizontal: false, vertical: true)
             GroupBox {
@@ -134,6 +134,8 @@ public struct OnboardingView: View {
                 cheat(model.labelShortcutText, "Show labels; type one to click it")
                 cheat("/", "Search controls by name, then Return")
                 cheat("Space", "Scroll: h j k l, d u, gg G, Tab for the next area")
+                cheat(",", "Search the app's menu commands")
+                cheat("Tab", "Grid: click anywhere, even without a label")
                 cheat("⇧ ⌘ ⌥ ⌃ + Return", "Right-click, ⌘-click, hover, focus")
                 cheat("Return twice", "Double-click")
                 cheat("Esc", "Cancel")

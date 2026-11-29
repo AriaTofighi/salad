@@ -53,6 +53,9 @@ public final class Clicker: Sendable {
         case .hover:
             Self.move(to: point)
             return .mouse
+        case .drag:
+            // The drop needs a second target; the mode controller calls `drag(from:to:)`.
+            return .mouse
         case .focus:
             let element = target.element
             let role = target.role
@@ -133,6 +136,30 @@ public final class Clicker: Sendable {
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(40)) {
             CGWarpMouseCursorPosition(original)
         }
+    }
+
+    /// Drags from `start` to `end` with the left button, in small steps so apps see a real drag.
+    public static func drag(from start: CGPoint, to end: CGPoint) async {
+        let source = CGEventSource(stateID: .hidSystemState)
+        func post(_ type: CGEventType, _ point: CGPoint) {
+            guard
+                let event = CGEvent(
+                    mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+            else { return }
+            event.flags = []
+            event.post(tap: .cghidEventTap)
+        }
+        post(.mouseMoved, start)
+        post(.leftMouseDown, start)
+        try? await Task.sleep(for: .milliseconds(60))
+        let steps = 14
+        for step in 1...steps {
+            let t = CGFloat(step) / CGFloat(steps)
+            post(.leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t))
+            try? await Task.sleep(for: .milliseconds(12))
+        }
+        try? await Task.sleep(for: .milliseconds(60))
+        post(.leftMouseUp, end)
     }
 
     /// Moves the pointer to `point` and leaves it there.

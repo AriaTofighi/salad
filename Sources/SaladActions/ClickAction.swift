@@ -13,6 +13,8 @@ public enum ClickAction: String, Sendable, CaseIterable {
     case hover
     /// Gives the element keyboard focus without clicking it.
     case focus
+    /// Starts a drag from the element; the next label chosen is where it's dropped.
+    case drag
 
     /// The action for confirming with Return (or Space in label mode, or the last letter of a
     /// label) while holding `modifiers`:
@@ -24,6 +26,7 @@ public enum ClickAction: String, Sendable, CaseIterable {
     /// | ⌘ | ⌘-click |
     /// | ⌥ | hover |
     /// | ⌃ | focus |
+    /// | ⌥⇧ | drag (then pick where to drop) |
     ///
     /// Double-click is pressing Return again right after a click.
     public static func forConfirm(modifiers: CGEventFlags) -> ClickAction {
@@ -33,6 +36,7 @@ public enum ClickAction: String, Sendable, CaseIterable {
         case [.maskCommand]: return .commandClick
         case [.maskAlternate]: return .hover
         case [.maskControl]: return .focus
+        case [.maskAlternate, .maskShift]: return .drag
         default: return .click
         }
     }

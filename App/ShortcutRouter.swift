@@ -16,6 +16,8 @@ final class ShortcutRouter {
         case labels = 1
         case search = 2
         case scroll = 3
+        case palette = 4
+        case grid = 5
     }
 
     private let keyTap: KeyTap
@@ -73,6 +75,8 @@ final class ShortcutRouter {
         case .labels: shortcuts.labels
         case .search: shortcuts.search
         case .scroll: shortcuts.scroll
+        case .palette: shortcuts.palette
+        case .grid: shortcuts.grid
         }
     }
 

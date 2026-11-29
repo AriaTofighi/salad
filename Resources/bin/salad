@@ -1,0 +1,33 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# salad: control Salad from the command line (PLAN.md X7).
+#
+# Install:  ln -s /Applications/Salad.app/Contents/Resources/bin/salad /usr/local/bin/salad
+
+usage() {
+  cat <<'USAGE'
+usage: salad <command>
+
+  labels     show labels in the front app
+  search     search the front app's controls
+  scroll     scroll the front app with the keyboard
+  palette    search the front app's menu commands
+  grid       click anywhere with the 3x3 grid
+  settings   open Salad's settings
+  pause      pause Salad's shortcuts
+  resume     resume them
+  tour       show the welcome tour
+USAGE
+}
+
+case "$1" in
+  labels|search|scroll|palette|grid|settings|pause|resume|tour)
+    # -g: don't bring Salad forward, so the mode works on the app you're in.
+    exec /usr/bin/open -g "salad://$1" ;;
+  -h|--help|help|"")
+    usage ;;
+  *)
+    usage >&2
+    exit 64 ;;
+esac

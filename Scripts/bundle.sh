@@ -34,6 +34,9 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/Salad" "$APP/Contents/MacOS/Salad"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/quirks.json "$APP/Contents/Resources/quirks.json"
+mkdir -p "$APP/Contents/Resources/bin"
+cp Resources/bin/salad "$APP/Contents/Resources/bin/salad"
+chmod +x "$APP/Contents/Resources/bin/salad"
 
 # SwiftPM resource bundles (none yet; picked up automatically once modules declare resources).
 find "$BIN_DIR" -maxdepth 1 -name '*.bundle' -exec cp -R {} "$APP/Contents/Resources/" \;

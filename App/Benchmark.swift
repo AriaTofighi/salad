@@ -3,6 +3,7 @@
 import AppKit
 import SaladAX
 import SaladKit
+import SaladMenus
 import SaladVision
 import os
 
@@ -127,6 +128,14 @@ enum Benchmark {
                     log.notice("bench \(bundleID, privacy: .public) vision: skipped, no Screen Recording permission")
                 }
             }
+
+            // The menu command palette's index.
+            let menus = await pool.run(pid: app.processIdentifier) { MenuIndexer.index(pid: app.processIdentifier) }
+            let enabled = menus.commands.filter(\.isEnabled).count
+            let sample = menus.commands.prefix(4).map { $0.path.joined(separator: " › ") }.joined(separator: "; ")
+            log.notice(
+                "bench \(bundleID, privacy: .public) menus: \(menus.commands.count, privacy: .public) commands (\(enabled, privacy: .public) enabled) in \(ModeController.ms(menus.duration), privacy: .public) ms\(menus.partial ? " (budget hit)" : "", privacy: .public); \(sample, privacy: .public)"
+            )
 
             // Scroll mode finds scroll areas instead.
             let finder = ScrollAreaFinder(pool: pool)

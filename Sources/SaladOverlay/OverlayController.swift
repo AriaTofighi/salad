@@ -206,6 +206,88 @@ public final class OverlayController {
         }
     }
 
+    private var gridLayers: [CALayer] = []
+
+    /// Grid mode (PLAN.md §4.13): a 3×3 grid over `rect` (AX coordinates), each cell marked with
+    /// its key, and a dot where a click would land.
+    public func showGrid(_ rect: CGRect, keys: [String]) {
+        guard let space = CoordinateSpace.current() else { return }
+        if panels.count != NSScreen.screens.count { rebuildPanels() }
+        let cocoa = space.cocoaRect(fromAX: rect)
+        guard let host = panelIndex(containing: cocoa.center), let root = panels[host].panel.contentView?.layer
+        else { return }
+        let screen = panels[host].screen
+        let local = cocoa.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
+        let scale = screen.backingScaleFactor
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        removeLabels()
+        for layer in gridLayers { layer.removeFromSuperlayer() }
+        gridLayers.removeAll()
+
+        let tint = NSColor.systemOrange
+        let frame = CALayer()
+        frame.frame = local
+        frame.backgroundColor = tint.withAlphaComponent(0.06).cgColor
+        frame.borderColor = tint.cgColor
+        frame.borderWidth = 2
+        root.addSublayer(frame)
+        gridLayers.append(frame)
+
+        let cellWidth = local.width / 3
+        let cellHeight = local.height / 3
+        for line in 1...2 {
+            for vertical in [true, false] {
+                let divider = CALayer()
+                divider.backgroundColor = tint.withAlphaComponent(0.8).cgColor
+                divider.frame =
+                    vertical
+                    ? CGRect(
+                        x: local.minX + CGFloat(line) * cellWidth - 0.5, y: local.minY, width: 1, height: local.height)
+                    : CGRect(
+                        x: local.minX, y: local.minY + CGFloat(line) * cellHeight - 0.5, width: local.width, height: 1)
+                root.addSublayer(divider)
+                gridLayers.append(divider)
+            }
+        }
+
+        // Keys in their cells; row 0 is the top row, and Cocoa's y grows upward.
+        let fontSize = max(10, min(36, min(cellWidth, cellHeight) * 0.35))
+        for (index, key) in keys.prefix(9).enumerated() {
+            let text = CATextLayer()
+            text.string = NSAttributedString(
+                string: key,
+                attributes: [
+                    .font: NSFont.monospacedSystemFont(ofSize: fontSize, weight: .bold),
+                    .foregroundColor: tint.withAlphaComponent(0.9),
+                ])
+            text.alignmentMode = .center
+            text.contentsScale = scale
+            let column = CGFloat(index % 3)
+            let row = CGFloat(index / 3)
+            let cell = CGRect(
+                x: local.minX + column * cellWidth, y: local.maxY - (row + 1) * cellHeight, width: cellWidth,
+                height: cellHeight)
+            text.frame = CGRect(x: cell.minX, y: cell.midY - fontSize * 0.65, width: cell.width, height: fontSize * 1.3)
+            root.addSublayer(text)
+            gridLayers.append(text)
+        }
+
+        let dot = CALayer()
+        dot.frame = CGRect(x: local.midX - 4, y: local.midY - 4, width: 8, height: 8)
+        dot.cornerRadius = 4
+        dot.backgroundColor = tint.cgColor
+        root.addSublayer(dot)
+        gridLayers.append(dot)
+        CATransaction.commit()
+
+        if !isVisible {
+            for (_, panel) in panels { panel.orderFrontRegardless() }
+            isVisible = true
+        }
+    }
+
     public func hide() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -214,6 +296,8 @@ public final class OverlayController {
         focusRing = nil
         for layer in scrollLayers { layer.removeFromSuperlayer() }
         scrollLayers.removeAll()
+        for layer in gridLayers { layer.removeFromSuperlayer() }
+        gridLayers.removeAll()
         CATransaction.commit()
         for (_, panel) in panels { panel.orderOut(nil) }
         isVisible = false

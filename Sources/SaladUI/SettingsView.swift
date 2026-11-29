@@ -18,13 +18,15 @@ public struct SettingsContext {
     public var instantSpacesSupported: Bool
     /// The detector model was installed or removed.
     public var modelChanged: () -> Void
+    public var openInspector: () -> Void
 
     public init(
         keyName: @escaping (UInt16) -> String, isLaunchAtLoginEnabled: @escaping () -> Bool,
         setLaunchAtLogin: @escaping (Bool) -> Void, appName: @escaping (String) -> String, version: String,
         showTour: @escaping () -> Void = {}, instantSpacesSupported: Bool = true,
-        modelChanged: @escaping () -> Void = {}
+        modelChanged: @escaping () -> Void = {}, openInspector: @escaping () -> Void = {}
     ) {
+        self.openInspector = openInspector
         self.modelChanged = modelChanged
         self.instantSpacesSupported = instantSpacesSupported
         self.showTour = showTour
@@ -157,9 +159,15 @@ public struct SettingsView: View {
             ShortcutField(
                 title: "Scroll", id: "scroll", shortcut: binding(\.shortcuts.scroll), recorder: recorder,
                 keyName: context.keyName)
+            ShortcutField(
+                title: "Menu commands", id: "palette", shortcut: binding(\.shortcuts.palette), recorder: recorder,
+                keyName: context.keyName)
+            ShortcutField(
+                title: "Grid (click anywhere)", id: "grid", shortcut: binding(\.shortcuts.grid), recorder: recorder,
+                keyName: context.keyName)
         } footer: {
             Text(
-                "Click a shortcut, then press the new keys. Tap a modifier on its own (once or twice) to use it alone, press Delete to remove a shortcut, Esc to cancel. From label mode, / switches to search and Space to scroll."
+                "Click a shortcut, then press the new keys. Tap a modifier on its own (once or twice) to use it alone, press Delete to remove a shortcut, Esc to cancel. From label mode, / switches to search, Space to scrolling, , to menu commands and Tab to the grid, so these shortcuts are optional."
             )
             .foregroundStyle(.secondary)
         }
@@ -171,7 +179,7 @@ public struct SettingsView: View {
             Text("Hyper key")
         } footer: {
             Text(
-                "Hyper shortcuts never clash with other apps. Suggested: Hyper F for labels, Hyper S for search, Hyper J for scrolling. Caps Lock goes back to normal when this is off or Salad quits."
+                "Hyper shortcuts never clash with other apps. Suggested: Hyper F for labels, Hyper S for search, Hyper J for scrolling, Hyper P for menu commands, Hyper G for the grid. Caps Lock goes back to normal when this is off or Salad quits."
             )
             .foregroundStyle(.secondary)
         }
@@ -185,6 +193,7 @@ public struct SettingsView: View {
                 Text(problem).foregroundStyle(.red).font(.caption)
             }
             Toggle("Match keys by position, not by letter", isOn: binding(\.labels.matchPhysicalKeys))
+            Toggle("Label every visible window, not just the front one", isOn: binding(\.labels.allWindows))
             Picker("Label position", selection: binding(\.labels.position)) {
                 Text("Top left").tag(AppSettings.LabelPosition.topLeft)
                 Text("Left, centred").tag(AppSettings.LabelPosition.leftCenter)
@@ -368,6 +377,7 @@ public struct SettingsView: View {
             }
             HStack {
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([store.fileURL]) }
+                Button("Accessibility Inspector…") { context.openInspector() }
                 Button("Export…", action: export)
                 Button("Import…", action: importFile)
                 Spacer()

@@ -4,7 +4,7 @@
 
 Free and open source (GPL-3.0). No trial, no license key, no telemetry.
 
-> **Status: pre-alpha (Phase 8).** Press ⇧⌘Space and labels appear on the controls of the app in front of you, including web pages and Electron apps: type a label to click it. Press `/` to search controls by their text, or Space to scroll with the keyboard. In Mission Control, labels go on every window and desktop. Optional vision finds controls that apps don't expose. See [PLAN.md](PLAN.md) for the full roadmap.
+> **Status: pre-alpha (Phase 9).** Press ⇧⌘Space and labels appear on the controls of the app in front of you, including web pages and Electron apps: type a label to click it. Press `/` to search controls by their text, or Space to scroll with the keyboard. There's also a menu command palette, a grid to click anywhere, Mission Control labels and optional vision. See [PLAN.md](PLAN.md) for the full roadmap.
 
 ## Keys
 
@@ -14,12 +14,18 @@ Free and open source (GPL-3.0). No trial, no license key, no telemetry.
 | Labels | a label's letters | Click it |
 | Labels | `/` | Switch to search |
 | Labels | Space (nothing typed) | Switch to scroll mode |
+| Labels | `,` | Switch to the menu command palette |
+| Labels | Tab | Switch to the grid (click anywhere) |
 | Search | letters | Filter by text (`*` or `;` shows everything) |
 | Search | Tab / ↓ / ⌃N, ⇧Tab / ↑ / ⌃P | Next / previous match |
 | Search | Shift + a label's letters | Jump to that match |
 | Search | `?` | Show what the focused match can be searched by |
 | Labels, search | Return (or the last letter of a label) | Click · with ⇧ right-click · ⌘ ⌘-click · ⌥ hover · ⌃ focus |
 | Labels, search | Return again right after a click | Double-click |
+| Labels | ⌥⇧ + a label | Start a drag; then pick where to drop it |
+| Labels | `.` | Do the last action again on the same control |
+| Menu palette | letters, ↑↓, Return | Search the front app's menu commands and run one |
+| Grid | q w e / a s d / z x c | Zoom into that part of the screen; Space click, ⇧Space right-click, Return double-click, Delete back |
 | Labels, search | Delete / Esc | Undo a letter / cancel |
 | Scroll | h j k l (hold) | Scroll left, down, up, right · add ⇧ to go faster |
 | Scroll | d / u | Half a page down / up |
@@ -42,6 +48,20 @@ Open them from the menu bar icon → **Settings…**. Everything applies immedia
 - **Instant desktop switching** (experimental, off by default, macOS 26 and earlier): ⌃← and ⌃→ switch desktops without the slide animation.
 - **Vision** (off by default, needs Screen Recording permission): reads the window in front of you on your Mac to label controls apps don't expose to accessibility. Text recognition is built in; an optional detector model finds icon-only buttons (see [vision/](vision/README.md)).
 - **Scrolling** speeds, **sounds**, **ignored apps** and **per-app** settings.
+
+## Automation
+
+Salad answers `salad://` URLs, so Shortcuts, launchers and scripts can drive it: `labels`, `search`, `scroll`, `palette`, `grid`, `settings`, `pause`, `resume`, `tour`. There's also a small command-line tool:
+
+```bash
+ln -s /Applications/Salad.app/Contents/Resources/bin/salad /usr/local/bin/salad
+```
+
+```bash
+salad palette
+```
+
+To see why something did or didn't get a label, open **Settings → Advanced → Accessibility Inspector**. It's the most useful thing to attach to an app compatibility report.
 
 ## Requirements
 

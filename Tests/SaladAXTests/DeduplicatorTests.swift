@@ -99,3 +99,17 @@ struct ScrollAreaOrderingTests {
         #expect(result.order[result.initial] == 1)
     }
 }
+
+@Suite("AllWindows")
+struct AllWindowsTests {
+    let back = AllWindows.Window(pid: 1, frame: CGRect(x: 0, y: 0, width: 500, height: 400), order: 1)
+    let front = AllWindows.Window(pid: 2, frame: CGRect(x: 300, y: 0, width: 400, height: 400), order: 0)
+
+    @Test("a point behind a window in front is covered; elsewhere it isn't")
+    func covered() {
+        let windows = [front, back]
+        #expect(AllWindows.isCovered(CGPoint(x: 400, y: 100), order: 1, in: windows))
+        #expect(!AllWindows.isCovered(CGPoint(x: 100, y: 100), order: 1, in: windows))
+        #expect(!AllWindows.isCovered(CGPoint(x: 400, y: 100), order: 0, in: windows))
+    }
+}

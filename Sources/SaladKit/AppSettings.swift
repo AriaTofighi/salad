@@ -53,6 +53,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
         public var labels: Shortcut? = .shiftCommandSpace
         public var search: Shortcut?
         public var scroll: Shortcut?
+        /// The menu command palette (PLAN.md X2).
+        public var palette: Shortcut?
+        /// Grid mode: click anywhere (PLAN.md X3).
+        public var grid: Shortcut?
         public init() {}
     }
 
@@ -75,6 +79,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         public var position = LabelPosition.topLeft
         /// Clicked elements keep their label next time (PLAN.md F14).
         public var stableLabels = true
+        /// Label every visible window, not just the front one (PLAN.md X8).
+        public var allWindows = false
         public init() {}
     }
 
@@ -209,7 +215,7 @@ extension AppSettings.Stats {
 
 extension AppSettings.Shortcuts {
     enum CodingKeys: String, CodingKey {
-        case labels, search, scroll
+        case labels, search, scroll, palette, grid
     }
 
     public init(from decoder: Decoder) throws {
@@ -219,6 +225,8 @@ extension AppSettings.Shortcuts {
         labels = c.contains(.labels) ? (try? c.decode(Shortcut?.self, forKey: .labels)) ?? nil : d.labels
         search = c.value(.search, or: d.search)
         scroll = c.value(.scroll, or: d.scroll)
+        palette = c.value(.palette, or: d.palette)
+        grid = c.value(.grid, or: d.grid)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -227,6 +235,8 @@ extension AppSettings.Shortcuts {
         try c.encode(labels, forKey: .labels)
         try c.encode(search, forKey: .search)
         try c.encode(scroll, forKey: .scroll)
+        try c.encode(palette, forKey: .palette)
+        try c.encode(grid, forKey: .grid)
     }
 }
 
@@ -247,6 +257,7 @@ extension AppSettings.Labels {
         matchPhysicalKeys = c.value(.matchPhysicalKeys, or: d.matchPhysicalKeys)
         position = c.value(.position, or: d.position)
         stableLabels = c.value(.stableLabels, or: d.stableLabels)
+        allWindows = c.value(.allWindows, or: d.allWindows)
     }
 }
 

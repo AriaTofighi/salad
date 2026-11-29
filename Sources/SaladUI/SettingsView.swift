@@ -108,16 +108,11 @@ public struct SettingsView: View {
 
             Divider().ignoresSafeArea()
 
-            VStack(alignment: .leading, spacing: 0) {
-                Text((pane ?? .general).rawValue)
-                    .font(.title3.weight(.semibold))
-                    .padding(.horizontal, 20)
-                    .frame(height: Self.titleBandHeight)
-                detail
-            }
-            .ignoresSafeArea(edges: .top)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color(nsColor: .windowBackgroundColor))
+            detail
+                .modifier(PageTitleBar(title: (pane ?? .general).rawValue, height: Self.titleBandHeight))
+                .ignoresSafeArea(edges: .top)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(Color(nsColor: .windowBackgroundColor))
         }
         .frame(minWidth: 680, minHeight: 480)
         .onDisappear { recorder.stop() }
@@ -463,6 +458,27 @@ public struct SettingsView: View {
 }
 
 /// Per-app detection and click method.
+/// The page title in the title bar band. Scrolled content passes under it: on macOS 26 the system's
+/// scroll edge effect fades and blurs it, as in System Settings; earlier, a bar material hides it.
+private struct PageTitleBar: ViewModifier {
+    let title: String
+    let height: CGFloat
+
+    func body(content: Content) -> some View {
+        let label = Text(title)
+            .font(.title3.weight(.semibold))
+            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
+        if #available(macOS 26, *) {
+            content
+                .safeAreaBar(edge: .top, spacing: 0) { label }
+                .scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            content.safeAreaInset(edge: .top, spacing: 0) { label.background(.bar) }
+        }
+    }
+}
+
 private struct AppOverrideRow: View {
     let store: SettingsStore
     let bundleID: String

@@ -396,6 +396,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         recorder: recorder)))
             window.title = "Salad Settings"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+            // An empty unified toolbar gives the tall title bar System Settings has. The settings view
+            // draws its own page title in that band, beside the window buttons.
+            window.toolbar = NSToolbar(identifier: "SettingsToolbar")
+            window.toolbarStyle = .unified
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.titlebarSeparatorStyle = .none
             window.setContentSize(CGSize(width: 760, height: 540))
             window.isReleasedWhenClosed = false
             window.delegate = self

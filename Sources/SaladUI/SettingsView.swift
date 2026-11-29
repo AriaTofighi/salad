@@ -94,32 +94,56 @@ public struct SettingsView: View {
     }
 
     public var body: some View {
-        NavigationSplitView {
+        // A plain sidebar and detail side by side, split by one hairline, rather than a split view
+        // with its floating inset sidebar. The window's tall, transparent title bar sits over both;
+        // the page title shares that band with the window buttons.
+        HStack(spacing: 0) {
             List(Pane.allCases, selection: $pane) { pane in
                 Label(pane.rawValue, systemImage: pane.symbol).tag(pane)
             }
-            .navigationSplitViewColumnWidth(190)
-        } detail: {
-            Form {
-                switch pane ?? .general {
-                case .general: general
-                case .shortcuts: shortcuts
-                case .labels: labels
-                case .appearance: appearance
-                case .scrolling: scrolling
-                case .spaces: spaces
-                case .apps: apps
-                case .vision: VisionSettingsView(settings: store, models: models, modelChanged: context.modelChanged)
-                case .stats: StatsView(stats: stats, settings: store, appName: context.appName)
-                case .advanced: advanced
-                case .about: about
-                }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .frame(width: 200)
+            .background(SidebarMaterial().ignoresSafeArea())
+
+            Divider().ignoresSafeArea()
+
+            VStack(alignment: .leading, spacing: 0) {
+                Text((pane ?? .general).rawValue)
+                    .font(.title3.weight(.semibold))
+                    .padding(.horizontal, 20)
+                    .frame(height: Self.titleBandHeight)
+                detail
             }
-            .formStyle(.grouped)
-            .navigationTitle((pane ?? .general).rawValue)
+            .ignoresSafeArea(edges: .top)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Color(nsColor: .windowBackgroundColor))
         }
         .frame(minWidth: 680, minHeight: 480)
         .onDisappear { recorder.stop() }
+    }
+
+    /// The height of a window title bar with a unified toolbar, where the window buttons sit.
+    private static let titleBandHeight: CGFloat = 52
+
+    private var detail: some View {
+        Form {
+            switch pane ?? .general {
+            case .general: general
+            case .shortcuts: shortcuts
+            case .labels: labels
+            case .appearance: appearance
+            case .scrolling: scrolling
+            case .spaces: spaces
+            case .apps: apps
+            case .vision: VisionSettingsView(settings: store, models: models, modelChanged: context.modelChanged)
+            case .stats: StatsView(stats: stats, settings: store, appName: context.appName)
+            case .advanced: advanced
+            case .about: about
+            }
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
     }
 
     /// A binding into the settings that saves on every change.
@@ -590,4 +614,17 @@ private struct StableLabelRow: View {
         problem = store.setLabel(text, signature: signature, bundleID: bundleID, alphabet: alphabet)
         if problem == nil { text = text.uppercased() }
     }
+}
+
+/// The translucent sidebar material, drawn behind the window like Finder's sidebar.
+private struct SidebarMaterial: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }

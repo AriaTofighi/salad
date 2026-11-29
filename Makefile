@@ -11,7 +11,7 @@ endif
 
 FORMAT_PATHS := Package.swift App Sources Tests
 
-.PHONY: build test app release run lint format cert update-keys clean
+.PHONY: build test app release run lint format icon cert update-keys clean
 
 build:            ## Build the debug binary
 	swift build
@@ -34,6 +34,9 @@ lint:             ## Check formatting (fails on any difference)
 
 format:           ## Reformat sources in place
 	swift format --in-place --recursive $(FORMAT_PATHS)
+
+icon:             ## Regenerate Resources/AppIcon.icns
+	Scripts/make-icon.sh
 
 cert:             ## One-time: create the self-signed signing certificate
 	Scripts/create-signing-cert.sh

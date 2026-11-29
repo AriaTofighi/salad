@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import AppKit
 import Observation
 import SaladKit
 import SwiftUI
@@ -53,7 +54,7 @@ public struct OnboardingView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(28)
+            .padding(24)
 
             Divider()
             HStack {
@@ -70,27 +71,21 @@ public struct OnboardingView: View {
             }
             .padding(16)
         }
-        .frame(width: 600, height: 560)
+        .frame(width: 540, height: 480)
     }
 
     // MARK: Steps
 
     private var welcome: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "leaf.fill")
-                .font(.system(size: 56))
-                .foregroundStyle(.green)
-            Text("Welcome to Salad")
-                .font(.largeTitle.weight(.semibold))
-            Text(
-                "Salad gives every button, link and field on your Mac a keyboard shortcut. Press one shortcut, a short label appears on everything you can click, and typing a label clicks it. You can also search controls by name and scroll with the keyboard."
-            )
-            .multilineTextAlignment(.center)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-            Text("Free and open source. Nothing you do leaves your Mac.")
-                .font(.callout)
-                .foregroundStyle(.tertiary)
+        VStack(spacing: 14) {
+            Image(nsImage: NSApplication.shared.applicationIconImage)
+                .resizable()
+                .frame(width: 112, height: 112)
+            Text("Salad")
+                .font(.system(size: 40, weight: .bold))
+            Text("Click anything with your keyboard.")
+                .font(.title3)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -99,61 +94,69 @@ public struct OnboardingView: View {
     }
 
     private var shortcuts: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Your shortcut")
+        VStack(spacing: 20) {
+            Keycap(text: model.labelShortcutText, large: true)
+            Text("Press this in any app.")
                 .font(.title2.weight(.semibold))
-            Text(
-                "Press **\(model.labelShortcutText)** in any app to show labels. From there, **/** searches controls by name, **Space** scrolls, **,** searches menu commands and **Tab** opens a grid to click anywhere."
-            )
-            .fixedSize(horizontal: false, vertical: true)
-            GroupBox {
-                VStack(alignment: .leading, spacing: 10) {
-                    Label("Prefer shortcuts that never clash with other apps?", systemImage: "capslock")
-                        .font(.headline)
-                    Text(
-                        "Turn Caps Lock into a Hyper key (⌃⌥⇧⌘) and use Hyper F for labels, Hyper S for search and Hyper J for scrolling. You can change this any time in Settings, and Caps Lock goes back to normal when you turn it off."
-                    )
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    Button("Use Caps Lock as Hyper") {
-                        model.useHyperSet()
-                    }
-                }
-                .padding(6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            Button("Use Caps Lock Instead") { model.useHyperSet() }
+                .buttonStyle(.link)
+                .help("Turns Caps Lock into a Hyper key: Hyper F shows labels. Change it any time in Settings.")
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var done: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("You're set")
-                .font(.title2.weight(.semibold))
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 16, verticalSpacing: 8) {
-                cheat(model.labelShortcutText, "Show labels; type one to click it")
-                cheat("/", "Search controls by name, then Return")
-                cheat("Space", "Scroll: h j k l, d u, gg G, Tab for the next area")
-                cheat(",", "Search the app's menu commands")
-                cheat("Tab", "Grid: click anywhere, even without a label")
-                cheat("⇧ ⌘ ⌥ ⌃ + Return", "Right-click, ⌘-click, hover, focus")
-                cheat("Return twice", "Double-click")
-                cheat("Esc", "Cancel")
+        VStack(spacing: 28) {
+            Text("You're all set.")
+                .font(.title.weight(.semibold))
+            VStack(spacing: 10) {
+                Keycap(text: model.labelShortcutText, large: true)
+                Text("Show labels").foregroundStyle(.secondary)
+            }
+            Divider().frame(width: 360)
+            VStack(spacing: 14) {
+                Text("Then")
+                    .font(.callout)
+                    .foregroundStyle(.tertiary)
+                HStack(alignment: .top, spacing: 22) {
+                    cheat("/", "Search")
+                    cheat("Space", "Scroll")
+                    cheat(",", "Menus")
+                    cheat("Tab", "Grid")
+                    cheat("Esc", "Cancel")
+                }
             }
             Button("Open Settings") { model.openSettings() }
                 .buttonStyle(.link)
-                .padding(.top, 6)
+                .font(.callout)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func cheat(_ keys: String, _ meaning: String) -> some View {
-        GridRow {
-            Text(keys)
-                .font(.system(.body, design: .monospaced).weight(.semibold))
-                .gridColumnAlignment(.trailing)
-            Text(meaning).foregroundStyle(.secondary)
+    private func cheat(_ key: String, _ meaning: String) -> some View {
+        VStack(spacing: 8) {
+            Keycap(text: key, large: false)
+            Text(meaning)
+                .font(.callout)
+                .foregroundStyle(.secondary)
         }
+        .frame(minWidth: 64)
+    }
+}
+
+/// A key drawn as a rounded keycap.
+private struct Keycap: View {
+    let text: String
+    let large: Bool
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: large ? 26 : 17, weight: .semibold, design: .rounded))
+            .padding(.horizontal, large ? 20 : 12)
+            .frame(minWidth: large ? 0 : 44, minHeight: large ? 56 : 40)
+            .background(
+                RoundedRectangle(cornerRadius: large ? 12 : 9, style: .continuous)
+                    .fill(.quaternary)
+                    .shadow(color: .black.opacity(0.25), radius: 0, y: 1.5)
+            )
     }
 }
 
@@ -170,17 +173,13 @@ private struct PracticeView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Try it")
                 .font(.title2.weight(.semibold))
-            task(
-                done: model.clickedTomato,
-                text: "Press **\(model.labelShortcutText)**, then type the label on the Tomato button.")
+            task(done: model.clickedTomato, text: "Click Tomato: **\(model.labelShortcutText)**, then its label.")
             task(
                 done: model.foundCucumber,
-                text: "Press **\(model.labelShortcutText)**, then **/**, type **cucumber**, and press Return.")
+                text: "Find Cucumber: **\(model.labelShortcutText)**, **/**, type it, Return.")
             task(
                 done: model.scrolledToBottom,
-                text:
-                    "Press **\(model.labelShortcutText)**, then **Space**, and hold **J** to scroll to the end of the list."
-            )
+                text: "Scroll to the end: **\(model.labelShortcutText)**, **Space**, hold **J**.")
 
             HStack(alignment: .top, spacing: 16) {
                 Button("🍅 Tomato") { model.clickedTomato = true }
@@ -200,11 +199,11 @@ private struct PracticeView: View {
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(height: 200)
+                .frame(height: 170)
                 .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
             }
             if model.clickedTomato, model.foundCucumber, model.scrolledToBottom {
-                Label("All done. Nice!", systemImage: "checkmark.seal.fill")
+                Label("Nice.", systemImage: "checkmark.seal.fill")
                     .foregroundStyle(.green)
             }
         }

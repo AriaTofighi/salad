@@ -53,18 +53,52 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     /// Updates the icon to match the current state.
     func refresh() {
-        let (symbol, description): (String, String) =
+        let (symbol, description): (String?, String) =
             switch status {
-            case .ready: ("leaf.fill", "Salad")
-            case .paused: ("leaf", "Salad is paused")
+            case .ready: (nil, "Salad")
+            case .paused: (nil, "Salad is paused")
             case .needsPermission: ("exclamationmark.triangle", "Salad needs Accessibility access")
             case .secureInput: ("lock.fill", "Secure Input is on")
             }
         guard item.button?.toolTip != description else { return }
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: description)
+        let image =
+            symbol.map { NSImage(systemSymbolName: $0, accessibilityDescription: description) }
+            ?? Self.sprout(filled: status == .ready, description: description)
         image?.isTemplate = true
         item.button?.image = image
         item.button?.toolTip = description
+    }
+
+    /// The menu bar version of the app icon: two leaves opening from one point. The leaves are
+    /// outlined while Salad is paused.
+    private static func sprout(filled: Bool, description: String) -> NSImage {
+        let image = NSImage(size: CGSize(width: 18, height: 18), flipped: false) { rect in
+            let side: CGFloat = filled ? 8 : 7.4
+            let root = CGPoint(x: rect.midX, y: rect.midY - side / 2)
+            let path = NSBezierPath()
+            for direction: CGFloat in [1, -1] {
+                // Each leaf is two quarter circles meeting at the root and at its tip.
+                let tip = CGPoint(x: root.x + direction * side, y: root.y + side)
+                path.move(to: root)
+                path.appendArc(
+                    withCenter: CGPoint(x: tip.x, y: root.y), radius: side,
+                    startAngle: direction > 0 ? 180 : 0, endAngle: 90, clockwise: direction > 0)
+                path.appendArc(
+                    withCenter: CGPoint(x: root.x, y: tip.y), radius: side,
+                    startAngle: direction > 0 ? 0 : 180, endAngle: 270, clockwise: direction > 0)
+                path.close()
+            }
+            NSColor.black.set()
+            if filled {
+                path.fill()
+            } else {
+                path.lineWidth = 1.2
+                path.stroke()
+            }
+            return true
+        }
+        image.accessibilityDescription = description
+        return image
     }
 
     // MARK: Menu

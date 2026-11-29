@@ -24,11 +24,11 @@ public struct AccessibilityStepView: View {
                 .foregroundStyle(.tint)
 
             VStack(spacing: 8) {
-                Text("Allow Salad to see and click on-screen controls")
+                Text("Allow Accessibility access")
                     .font(.title2.weight(.semibold))
                     .multilineTextAlignment(.center)
                 Text(
-                    "Salad reads the buttons, links and fields of the app you're using so it can put a keyboard label on each one, and clicks them when you type a label. macOS calls this Accessibility access. Salad never sends anything off your Mac."
+                    "Salad needs it to see and click controls. Nothing leaves your Mac."
                 )
                 .font(.body)
                 .foregroundStyle(.secondary)
@@ -55,7 +55,7 @@ public struct AccessibilityStepView: View {
 
             if !permission.isGranted {
                 Text(
-                    "In System Settings, turn on Salad under Privacy & Security → Accessibility. If Salad is already listed but this still says not allowed, remove it with the – button and add it again."
+                    "Already on? Remove Salad from the list and add it again."
                 )
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -71,7 +71,7 @@ public struct AccessibilityStepView: View {
         HStack(spacing: 8) {
             Image(systemName: permission.isGranted ? "checkmark.circle.fill" : "circle.dashed")
                 .foregroundStyle(permission.isGranted ? Color.green : Color.orange)
-            Text(permission.isGranted ? "Accessibility access is on" : "Waiting for Accessibility access…")
+            Text(permission.isGranted ? "Allowed" : "Waiting…")
                 .font(.callout.weight(.medium))
         }
         .padding(.horizontal, 14)

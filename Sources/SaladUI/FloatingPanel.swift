@@ -57,18 +57,29 @@ public final class FloatingPanel<Content: View> {
 
 extension View {
     /// Liquid Glass on macOS 26 and later, a material background before that.
+    ///
+    /// `glassEffect` exists only in the macOS 26 SDK (Swift 6.2 toolchains), so builds with an
+    /// older Xcode compile just the material path.
     @ViewBuilder
     func saladPanelBackground(cornerRadius: CGFloat) -> some View {
-        if #available(macOS 26.0, *) {
-            self.glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        } else {
-            self
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .strokeBorder(.white.opacity(0.15), lineWidth: 0.5)
-                )
-                .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
-        }
+        #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                self.glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            } else {
+                materialBackground(cornerRadius: cornerRadius)
+            }
+        #else
+            materialBackground(cornerRadius: cornerRadius)
+        #endif
+    }
+
+    private func materialBackground(cornerRadius: CGFloat) -> some View {
+        self
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(.white.opacity(0.15), lineWidth: 0.5)
+            )
+            .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
     }
 }

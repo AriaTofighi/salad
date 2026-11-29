@@ -71,6 +71,133 @@ struct SettingsTests {
         #expect(store.lastError != nil)
     }
 
+    @Test("saveNow does not overwrite an invalid config file when nothing is pending")
+    func saveNowPreservesInvalidFile() throws {
+        let dir = tempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SettingsStore(directory: dir, watch: false)
+        store.update { $0.scrolling.speed = 777 }
+        store.saveNow()
+
+        let broken = "{ unfinished"
+        try Data(broken.utf8).write(to: store.fileURL)
+        store.loadFromDisk()
+        #expect(store.lastError != nil)
+
+        // Closing Settings or quitting without an in-app edit must leave the hand-edited file intact.
+        store.saveNow()
+        let onDisk = try String(decoding: Data(contentsOf: store.fileURL), as: UTF8.self)
+        #expect(onDisk == broken)
+    }
+
+    @Test("external edit cancels a pending save so it is not overwritten")
+    func externalEditCancelsPendingSave() async throws {
+        let dir = tempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SettingsStore(directory: dir, watch: false)
+        store.update { $0.scrolling.speed = 777 }
+
+        let broken = "{ unfinished"
+        try Data(broken.utf8).write(to: store.fileURL)
+        store.loadFromDisk()
+        #expect(store.lastError != nil)
+
+        store.saveNow()
+        try? await Task.sleep(for: .milliseconds(350))
+        let onDisk = try String(decoding: Data(contentsOf: store.fileURL), as: UTF8.self)
+        #expect(onDisk == broken)
+    }
+
+    @Test("a failed save retries on the next saveNow once disk is writable")
+    func failedSaveRetries() throws {
+        let dir = tempDirectory()
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let store = SettingsStore(directory: dir, watch: false)
+        store.update { $0.scrolling.speed = 777 }
+
+        // Atomic write needs write permission on the parent directory; removing it forces failure.
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
+        store.saveNow()
+        #expect(store.lastError != nil)
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+        store.saveNow()
+        #expect(store.lastError == nil)
+        let onDisk = try JSONDecoder().decode(AppSettings.self, from: Data(contentsOf: store.fileURL))
+        #expect(onDisk.scrolling.speed == 777)
+    }
+
+    @Test("unrelated folder activity does not cancel a pending in-app save")
+    func unrelatedFolderChangePreservesPendingSave() async throws {
+        let dir = tempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var initial = AppSettings()
+        initial.scrolling.speed = 543
+        try SettingsStore.encoder.encode(initial).write(to: dir.appendingPathComponent("config.json"))
+
+        let store = SettingsStore(directory: dir, watch: true)
+        #expect(store.settings.scrolling.speed == 543)
+
+        store.update { $0.scrolling.speed = 888 }
+        try Data("noise".utf8).write(to: dir.appendingPathComponent(".DS_Store"))
+        try? await Task.sleep(for: .milliseconds(450))
+
+        #expect(store.settings.scrolling.speed == 888)
+        let onDisk = try JSONDecoder().decode(AppSettings.self, from: Data(contentsOf: store.fileURL))
+        #expect(onDisk.scrolling.speed == 888)
+    }
+
+    @Test("watcher reloads both in-place edits and atomic replacements")
+    func watcherInPlaceAndAtomic() async throws {
+        let dir = tempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SettingsStore(directory: dir, watch: true)
+
+        func writeInPlace(speed: Double) throws {
+            var edited = store.settings
+            edited.scrolling.speed = speed
+            let data = try SettingsStore.encoder.encode(edited)
+            let handle = try FileHandle(forWritingTo: store.fileURL)
+            defer { try? handle.close() }
+            try handle.truncate(atOffset: 0)
+            try handle.write(contentsOf: data)
+        }
+
+        func writeAtomically(speed: Double) throws {
+            var edited = store.settings
+            edited.scrolling.speed = speed
+            try SettingsStore.encoder.encode(edited).write(to: store.fileURL, options: .atomic)
+        }
+
+        func waitForSpeed(_ expected: Double) async -> Bool {
+            for _ in 0..<50 {
+                if store.settings.scrolling.speed == expected { return true }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            return store.settings.scrolling.speed == expected
+        }
+
+        try writeInPlace(speed: 543)
+        #expect(await waitForSpeed(543))
+
+        try writeAtomically(speed: 765)
+        #expect(await waitForSpeed(765))
+
+        // In-place edit after an external atomic replacement must still reload.
+        try writeInPlace(speed: 888)
+        #expect(await waitForSpeed(888))
+
+        // In-place edit after Salad's own atomic save must still reload.
+        store.update { $0.scrolling.speed = 999 }
+        store.saveNow()
+        try writeInPlace(speed: 444)
+        #expect(await waitForSpeed(444))
+    }
+
     @Test("edits made to the file are picked up; our own writes are ignored")
     func externalEdit() throws {
         let dir = tempDirectory()

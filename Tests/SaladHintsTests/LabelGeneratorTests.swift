@@ -98,6 +98,20 @@ struct LabelGeneratorTests {
         let labels = custom.labels(count: 3)
         #expect(Set(labels) == ["a", "ba", "bb"])
     }
+
+    @Test("returns empty without crashing when reserved labels fill the prefix tree", arguments: [26, 51, 76])
+    func saturatedReserved(existingCount: Int) {
+        let existing = generator.labels(count: existingCount)
+        #expect(generator.labels(count: 1, avoiding: Set(existing)).isEmpty)
+        #expect(generator.labels(count: 5, avoiding: Set(existing)).isEmpty)
+    }
+
+    @Test("returns empty without crashing for a saturated custom alphabet")
+    func saturatedCustomAlphabet() {
+        let custom = LabelGenerator(alphabet: ["a", "b"])
+        let existing = custom.labels(count: 3)
+        #expect(custom.labels(count: 1, avoiding: Set(existing)).isEmpty)
+    }
 }
 
 @Suite("LabelMatcher")

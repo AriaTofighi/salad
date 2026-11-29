@@ -199,14 +199,8 @@ final class ModeController {
     /// it from another mode.
     func trigger(_ kind: Kind) {
         switch state {
-        case .idle where kind == .labels && missionControlOpen:
-            startMissionControl()
-        case .idle where kind == .palette:
-            activatePalette()
-        case .idle where kind == .grid:
-            activateGrid()
         case .idle:
-            activate(kind)
+            start(kind)
         case .discovering(let running, _, _) where running == kind:
             dismiss(reason: "toggled off")
         case .labels where kind == .labels, .search where kind == .search, .scroll where kind == .scroll,
@@ -215,11 +209,20 @@ final class ModeController {
         default:
             let pid = currentPID
             dismiss(reason: "switching to \(kind.rawValue)")
-            if let pid, let app = NSRunningApplication(processIdentifier: pid) {
-                startDiscovery(kind, pid: pid, appName: app.localizedName ?? "app")
-            } else {
-                activate(kind)
-            }
+            start(kind, preferredPID: pid)
+        }
+    }
+
+    private func start(_ kind: Kind, preferredPID: pid_t? = nil) {
+        switch kind {
+        case .labels where missionControlOpen:
+            startMissionControl()
+        case .palette:
+            activatePalette(for: preferredPID)
+        case .grid:
+            activateGrid()
+        case .labels, .search, .scroll:
+            activate(kind, preferredPID: preferredPID)
         }
     }
 
@@ -258,12 +261,24 @@ final class ModeController {
 
     // MARK: Activation
 
-    private func activate(_ kind: Kind) {
+    private func targetApp(preferredPID: pid_t?, allowingOwn: Bool) -> NSRunningApplication? {
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let candidate: NSRunningApplication? =
+            if let preferredPID, let app = NSRunningApplication(processIdentifier: preferredPID), !app.isTerminated,
+                app.processIdentifier != ownPID || allowingOwn
+            {
+                app
+            } else {
+                NSWorkspace.shared.frontmostApplication
+            }
+        guard let app = candidate, app.processIdentifier != ownPID || allowingOwn, !isIgnored(app) else { return nil }
+        return app
+    }
+
+    private func activate(_ kind: Kind, preferredPID: pid_t? = nil) {
         pendingDrag = nil  // a fresh start, not a drop
         guard canStart() else { return }
-        guard let app = NSWorkspace.shared.frontmostApplication,
-            app.processIdentifier != ProcessInfo.processInfo.processIdentifier || allowsOwnWindows, !isIgnored(app)
-        else { return }
+        guard let app = targetApp(preferredPID: preferredPID, allowingOwn: allowsOwnWindows) else { return }
         if SecureInput.isEnabled {
             // The tap can't see keys now; read them through Salad's own window instead.
             secureCapture.begin(returningTo: app)
@@ -344,6 +359,7 @@ final class ModeController {
             showPill(for: session)
             state = .search(session)
         case .scroll, .palette, .grid:
+            dismiss(reason: "unexpected discovery mode \(kind.rawValue)")
             return  // these don't come through element discovery
         }
 
@@ -409,8 +425,20 @@ final class ModeController {
             }
             let typed = session.matcher.typed
             let newLabels = generator.labels(count: added.count, avoiding: Set(session.matcher.labels))
-            let labels = session.matcher.labels + newLabels
-            session = LabelSession(pid: pid, elements: session.elements + added, matcher: LabelMatcher(labels: labels))
+            let elements: [UIElementSnapshot]
+            let labels: [String]
+            if newLabels.count == added.count {
+                elements = session.elements + added
+                labels = session.matcher.labels + newLabels
+            } else if typed.isEmpty {
+                // Existing labels fill the prefix tree (e.g. 26 one-letter labels), so no new
+                // prefix-free label fits beside them. Re-label everything together instead.
+                elements = session.elements + added
+                labels = assignLabels(to: elements, pid: pid)
+            } else {
+                return  // user is mid-label; don't shift existing labels under their fingers
+            }
+            session = LabelSession(pid: pid, elements: elements, matcher: LabelMatcher(labels: labels))
             for character in typed { _ = session.matcher.type(character) }
             overlay.show(zip(labels, session.elements).map { OverlayController.Item(label: $0, axFrame: $1.frame) })
             overlay.update(typed: session.matcher.typed)
@@ -596,8 +624,9 @@ final class ModeController {
 
         // `,` switches to the menu command palette for this app.
         if character == ",", key.modifiers.isEmpty {
+            let pid = session.pid
             dismiss(reason: "switching to menu commands")
-            return activatePalette()
+            return activatePalette(for: pid)
         }
 
         // `.` repeats the last action on the same control.
@@ -827,11 +856,9 @@ final class ModeController {
     // MARK: Menu command palette
 
     /// Search every menu command of the front app and run it (PLAN.md §4.12, X2).
-    private func activatePalette() {
+    private func activatePalette(for preferredPID: pid_t? = nil) {
         guard canStart() else { return }
-        guard let app = NSWorkspace.shared.frontmostApplication,
-            app.processIdentifier != ProcessInfo.processInfo.processIdentifier, !isIgnored(app)
-        else { return }
+        guard let app = targetApp(preferredPID: preferredPID, allowingOwn: false) else { return }
         let pid = app.processIdentifier
         if SecureInput.isEnabled { secureCapture.begin(returningTo: app) }
         keyTap.isCapturing = true
@@ -1103,7 +1130,12 @@ final class ModeController {
             used.insert(label)
         }
 
-        var fresh = generator.labels(count: elements.count - fixed.count, avoiding: used).makeIterator()
+        let needed = elements.count - fixed.count
+        let freshLabels = generator.labels(count: needed, avoiding: used)
+        // If remembered labels saturate the prefix tree, fall back to a fresh set so every element
+        // still gets a valid prefix-free label.
+        guard freshLabels.count == needed else { return generator.labels(count: elements.count) }
+        var fresh = freshLabels.makeIterator()
         return elements.indices.map { fixed[$0] ?? fresh.next() ?? "" }
     }
 

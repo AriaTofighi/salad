@@ -40,7 +40,11 @@ public struct LabelGenerator: Sendable {
             let prefix = leaves.remove(at: index)
             leaves += alphabet.map { prefix + String($0) }
         }
-        leaves.removeAll { reserved.contains($0) }
+        leaves.removeAll { leaf in reserved.contains { leaf.hasPrefix($0) } }
+
+        // If `reserved` already fills the prefix tree (e.g. all 26 single-letter labels), no
+        // prefix-free label can be added without changing an existing one.
+        guard !leaves.isEmpty else { return [] }
 
         while leaves.count < count {
             // Expand the least comfortable label among the shortest ones. Every expansion

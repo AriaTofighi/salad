@@ -22,9 +22,12 @@ USAGE
 }
 
 case "$1" in
-  labels|search|scroll|palette|grid|settings|pause|resume|tour)
+  labels|search|scroll|palette|grid|pause|resume)
     # -g: don't bring Salad forward, so the mode works on the app you're in.
     exec /usr/bin/open -g "salad://$1" ;;
+  settings|tour)
+    # These open a Salad window, so bring Salad forward.
+    exec /usr/bin/open "salad://$1" ;;
   -h|--help|help|"")
     usage ;;
   *)

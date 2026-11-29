@@ -61,4 +61,30 @@ struct StatsStoreTests {
         store.reset()
         #expect(StatsStore(directory: dir, calendar: calendar).days.isEmpty)
     }
+
+    @Test("days older than the retention window are pruned by calendar age")
+    func retentionByCalendarAge() throws {
+        let (store, dir) = store()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        store.isEnabled = true
+
+        let today = Date(timeIntervalSince1970: 1_764_300_000)  // 2025-11-28 UTC
+        let withinWindow = try #require(calendar.date(byAdding: .day, value: -(StatsStore.keepDays - 1), to: today))
+        let justExpired = try #require(calendar.date(byAdding: .day, value: -StatsStore.keepDays, to: today))
+        let yearsAgo = try #require(calendar.date(byAdding: .year, value: -6, to: today))
+
+        store.recordClick(bundleID: "com.old", now: yearsAgo)
+        store.recordClick(bundleID: "com.expired", now: justExpired)
+        store.recordClick(bundleID: "com.edge", now: withinWindow)
+        store.recordClick(bundleID: "com.current", now: today)
+        store.saveNow(now: today)
+
+        let reloaded = StatsStore(directory: dir, calendar: calendar, now: today)
+        #expect(Set(reloaded.days.keys) == [store.key(for: withinWindow), store.key(for: today)])
+
+        // Advancing the clock past the window also prunes stale days on load.
+        let later = try #require(calendar.date(byAdding: .year, value: 2, to: today))
+        let prunedOnLoad = StatsStore(directory: dir, calendar: calendar, now: later)
+        #expect(prunedOnLoad.days.isEmpty)
+    }
 }

@@ -33,15 +33,16 @@ public final class StatsStore {
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
     @ObservationIgnored private let calendar: Calendar
 
-    static let keepDays = 400
+    static let keepDays = 365
 
-    public init(directory: URL = StableLabelStore.defaultDirectory, calendar: Calendar = .current) {
+    public init(directory: URL = StableLabelStore.defaultDirectory, calendar: Calendar = .current, now: Date = .now) {
         fileURL = directory.appendingPathComponent("stats.json")
         self.calendar = calendar
         if let data = try? Data(contentsOf: fileURL),
             let loaded = try? JSONDecoder().decode([String: Day].self, from: data)
         {
             days = loaded
+            if prune(now: now) { scheduleSave(now: now) }
         }
     }
 
@@ -89,17 +90,28 @@ public final class StatsStore {
         saveNow()
     }
 
-    public func saveNow() {
+    public func saveNow(now: Date = .now) {
         pendingSave?.cancel()
         pendingSave = nil
-        write()
+        write(now: now)
+    }
+
+    /// Drops days older than `keepDays` calendar days.
+    @discardableResult
+    public func prune(now: Date = .now) -> Bool {
+        let today = calendar.startOfDay(for: now)
+        guard let cutoff = calendar.date(byAdding: .day, value: -(Self.keepDays - 1), to: today) else { return false }
+        let cutoffKey = key(for: cutoff)
+        let before = days.count
+        days = days.filter { $0.key >= cutoffKey }
+        return days.count != before
     }
 
     // MARK: Private
 
     private func update(_ now: Date, _ change: (inout Day) -> Void) {
         change(&days[key(for: now), default: Day()])
-        scheduleSave()
+        scheduleSave(now: now)
     }
 
     func key(for date: Date) -> String {
@@ -107,20 +119,19 @@ public final class StatsStore {
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
-    private func scheduleSave() {
+    private func scheduleSave(now: Date = .now) {
         pendingSave?.cancel()
         pendingSave = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
-            self?.write()
+            self?.pendingSave = nil
+            self?.write(now: now)
         }
     }
 
-    private func write() {
-        // Keep about a year.
-        if days.count > Self.keepDays {
-            for key in days.keys.sorted().dropLast(Self.keepDays) { days[key] = nil }
-        }
+    private func write(now: Date = .now) {
+        // Keep a year at most.
+        prune(now: now)
         do {
             try FileManager.default.createDirectory(
                 at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)

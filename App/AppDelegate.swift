@@ -408,9 +408,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.delegate = self
             settingsWindow = window
         }
-        settingsWindow?.center()
-        settingsWindow?.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        presentWindow(settingsWindow)
     }
 
     /// The accessibility inspector (PLAN.md X11).
@@ -426,9 +424,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.isReleasedWhenClosed = false
             inspectorWindow = window
         }
-        inspectorWindow?.center()
-        inspectorWindow?.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        presentWindow(inspectorWindow)
     }
 
     /// The welcome tour (PLAN.md §4.15). Shown once; reopened from Settings → General.
@@ -461,9 +457,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.delegate = self
             tourWindow = window
         }
-        tourWindow?.center()
-        tourWindow?.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        presentWindow(tourWindow)
     }
 
     private func showOnboarding() {
@@ -481,9 +475,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onboardingWindow = window
         }
 
-        onboardingWindow?.center()
-        onboardingWindow?.makeKeyAndOrderFront(nil)
+        presentWindow(onboardingWindow)
+    }
+
+    /// Brings Salad and one of its windows to the front.
+    private func presentWindow(_ window: NSWindow?) {
+        guard let window else { return }
+        if !window.isVisible { window.center() }
         NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
     }
 }
 

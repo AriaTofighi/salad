@@ -8,9 +8,9 @@ import Observation
 ///
 /// The file is the single source of truth: no copy lives in `UserDefaults`, so the two can
 /// never disagree. Edits in Settings are saved (debounced) with atomic writes; edits made to the
-/// file by hand are picked up live. The *folder* is watched, because editors save by writing a
-/// new file and renaming it over the old one, which would orphan a watch on the file itself.
-/// Salad's own writes are recognised by their content hash and ignored.
+/// file by hand are picked up live. Both the folder (for editors that write a temp file and rename
+/// it over the old one) and the file itself (for editors and scripts that write in place) are
+/// watched. Salad's own writes are recognised by their content hash and ignored.
 @MainActor
 @Observable
 public final class SettingsStore {
@@ -23,9 +23,11 @@ public final class SettingsStore {
     public var directoryURL: URL { fileURL.deletingLastPathComponent() }
 
     @ObservationIgnored private var observers: [(AppSettings) -> Void] = []
-    @ObservationIgnored private var lastWrittenHash: Data?
+    @ObservationIgnored private var lastKnownHash: Data?
+    @ObservationIgnored private var hasUnsavedChanges = false
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
-    @ObservationIgnored private var watcher: DispatchSourceFileSystemObject?
+    @ObservationIgnored private var directoryWatch: DescriptorWatch?
+    @ObservationIgnored private var fileWatch: DescriptorWatch?
 
     public static var defaultDirectory: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/salad", isDirectory: true)
@@ -51,6 +53,7 @@ public final class SettingsStore {
         change(&updated)
         guard updated != settings else { return }
         apply(updated)
+        hasUnsavedChanges = true
         scheduleSave()
     }
 
@@ -62,6 +65,7 @@ public final class SettingsStore {
     public func saveNow() {
         pendingSave?.cancel()
         pendingSave = nil
+        guard hasUnsavedChanges else { return }
         write()
     }
 
@@ -90,10 +94,14 @@ public final class SettingsStore {
             if writeDefaultsIfMissing { write() }
             return
         }
-        if Self.hash(data) == lastWrittenHash { return }  // our own write coming back
-        // Someone else changed the file. Forget our last write, or restoring the file to exactly
-        // that content later would be mistaken for our own echo and ignored.
-        lastWrittenHash = nil
+        let hash = Self.hash(data)
+        if hash == lastKnownHash { return }  // unchanged file or our own write coming back
+        // Someone else changed the file. Record its hash so unrelated folder events don't
+        // re-trigger a load, and drop any stale pending save so it won't overwrite the edit.
+        lastKnownHash = hash
+        pendingSave?.cancel()
+        pendingSave = nil
+        hasUnsavedChanges = false
         do {
             let loaded = try JSONDecoder().decode(AppSettings.self, from: data)
             lastError = nil
@@ -114,6 +122,8 @@ public final class SettingsStore {
         pendingSave = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
+            self?.pendingSave = nil
+            guard self?.hasUnsavedChanges == true else { return }
             self?.write()
         }
     }
@@ -123,8 +133,12 @@ public final class SettingsStore {
             try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
             var data = try Self.encoder.encode(settings)
             data.append(0x0A)  // trailing newline, friendlier in dotfiles
-            lastWrittenHash = Self.hash(data)
+            let hash = Self.hash(data)
             try data.write(to: fileURL, options: .atomic)
+            lastKnownHash = hash
+            hasUnsavedChanges = false
+            lastError = nil
+            if directoryWatch != nil { refreshFileWatch() }
         } catch {
             lastError = "Couldn't save settings: \(error.localizedDescription)"
             Log.app.error("Saving config.json failed: \(error.localizedDescription, privacy: .public)")
@@ -133,16 +147,34 @@ public final class SettingsStore {
 
     private func startWatching() {
         try? FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-        let descriptor = open(directoryURL.path, O_EVTONLY)
-        guard descriptor >= 0 else { return }
-        let source = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: descriptor, eventMask: .write, queue: .main)
-        source.setEventHandler { [weak self] in
-            MainActor.assumeIsolated { self?.loadFromDisk() }
+        directoryWatch = DescriptorWatch(path: directoryURL.path, events: .write) { [weak self] in
+            self?.handleWatchEvent()
         }
-        source.setCancelHandler { close(descriptor) }
-        source.resume()
-        watcher = source
+        refreshFileWatch()
+    }
+
+    private func handleWatchEvent() {
+        refreshFileWatch()
+        loadFromDisk()
+    }
+
+    private func refreshFileWatch() {
+        guard let identity = Self.fileIdentity(at: fileURL.path) else {
+            fileWatch = nil
+            return
+        }
+        if fileWatch?.identity == identity { return }
+        fileWatch = DescriptorWatch(
+            path: fileURL.path, events: [.write, .extend, .delete, .rename, .revoke]
+        ) { [weak self] in
+            self?.handleWatchEvent()
+        }
+    }
+
+    private static func fileIdentity(at path: String) -> FileIdentity? {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        return FileIdentity(device: info.st_dev, inode: info.st_ino)
     }
 
     private static func hash(_ data: Data) -> Data {
@@ -161,5 +193,35 @@ public final class SettingsStore {
         @unknown default:
             return error.localizedDescription
         }
+    }
+}
+
+private struct FileIdentity: Equatable {
+    let device: dev_t
+    let inode: ino_t
+}
+
+/// Watches a single path with a kqueue dispatch source, cancelling it on replacement or deinit.
+private final class DescriptorWatch {
+    private let source: DispatchSourceFileSystemObject
+    let identity: FileIdentity?
+
+    init?(path: String, events: DispatchSource.FileSystemEvent, handler: @escaping @MainActor @Sendable () -> Void) {
+        let descriptor = open(path, O_EVTONLY)
+        guard descriptor >= 0 else { return nil }
+        var info = stat()
+        identity = fstat(descriptor, &info) == 0 ? FileIdentity(device: info.st_dev, inode: info.st_ino) : nil
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: descriptor, eventMask: events, queue: .main)
+        source.setEventHandler {
+            MainActor.assumeIsolated(handler)
+        }
+        source.setCancelHandler { close(descriptor) }
+        source.resume()
+        self.source = source
+    }
+
+    deinit {
+        source.cancel()
     }
 }

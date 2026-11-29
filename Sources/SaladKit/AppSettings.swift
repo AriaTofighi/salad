@@ -17,8 +17,17 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var sounds = Sounds()
     public var apps = Apps()
     public var stats = Stats()
+    public var missionControl = MissionControlSettings()
 
     public init() {}
+
+    public struct MissionControlSettings: Codable, Equatable, Sendable {
+        /// Show labels on the thumbnails as soon as Mission Control opens (PLAN.md F11).
+        public var autoActivate = true
+        /// ⌃← and ⌃→ switch desktops without the slide animation (PLAN.md F12). Experimental.
+        public var instantSpaceSwitching = false
+        public init() {}
+    }
 
     public struct Stats: Codable, Equatable, Sendable {
         /// Off until the user turns it on (PLAN.md F22).
@@ -154,6 +163,15 @@ extension AppSettings {
         sounds = c.value(.sounds, or: d.sounds)
         apps = c.value(.apps, or: d.apps)
         stats = c.value(.stats, or: d.stats)
+        missionControl = c.value(.missionControl, or: d.missionControl)
+    }
+}
+
+extension AppSettings.MissionControlSettings {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        autoActivate = c.value(.autoActivate, or: Self().autoActivate)
+        instantSpaceSwitching = c.value(.instantSpaceSwitching, or: Self().instantSpaceSwitching)
     }
 }
 

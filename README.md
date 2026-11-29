@@ -4,7 +4,7 @@
 
 Free and open source (GPL-3.0). No trial, no license key, no telemetry.
 
-> **Status: pre-alpha (Phase 6).** Press ⇧⌘Space and labels appear on the controls of the app in front of you, including web pages and Electron apps: type a label to click it. Labels come back by themselves after a click opens a menu, clicked controls keep their labels, and a welcome tour lets you practise. Press `/` to search controls by their text, or Space to scroll with the keyboard. Settings live in the menu bar icon. Mission Control and vision detection arrive in later phases. See [PLAN.md](PLAN.md) for the full roadmap.
+> **Status: pre-alpha (Phase 7).** Press ⇧⌘Space and labels appear on the controls of the app in front of you, including web pages and Electron apps: type a label to click it. Press `/` to search controls by their text, or Space to scroll with the keyboard. In Mission Control, labels go on every window and desktop. Labels come back after a click opens a menu, clicked controls keep their labels, and a welcome tour lets you practise. Vision detection arrives in a later phase. See [PLAN.md](PLAN.md) for the full roadmap.
 
 ## Keys
 
@@ -38,6 +38,8 @@ Open them from the menu bar icon → **Settings…**. Everything applies immedia
 - **Click chain**: labels come back after a click opens a menu (or after every click), so you can click through menus and dialogs in one go.
 - **Stable labels**: a control you clicked with a two-letter label keeps it next time. Rename or forget them in Settings.
 - **Stats** (off unless you turn them on): clicks, time saved and the apps you use Salad in most, kept only on your Mac.
+- **Mission Control**: labels on every window thumbnail (with its app's icon) and desktop, shown as soon as Mission Control opens if you like.
+- **Instant desktop switching** (experimental, off by default, macOS 26 and earlier): ⌃← and ⌃→ switch desktops without the slide animation.
 - **Scrolling** speeds, **sounds**, **ignored apps** and **per-app** settings.
 
 ## Requirements

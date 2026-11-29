@@ -50,7 +50,7 @@ enum Benchmark {
                 )
                 for k in kids { visit(k, depth + 1) }
             }
-            if let w = root.element("AXFocusedWindow") { visit(w, 0) }
+            if let w = root.element("AXFocusedWindow") { visit(w, 0) } else { visit(root, 0) }
             return out
         }
         for line in lines { log.notice("dump \(line, privacy: .public)") }

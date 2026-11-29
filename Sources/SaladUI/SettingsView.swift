@@ -14,12 +14,14 @@ public struct SettingsContext {
     public var appName: (String) -> String
     public var version: String
     public var showTour: () -> Void
+    public var instantSpacesSupported: Bool
 
     public init(
         keyName: @escaping (UInt16) -> String, isLaunchAtLoginEnabled: @escaping () -> Bool,
         setLaunchAtLogin: @escaping (Bool) -> Void, appName: @escaping (String) -> String, version: String,
-        showTour: @escaping () -> Void = {}
+        showTour: @escaping () -> Void = {}, instantSpacesSupported: Bool = true
     ) {
+        self.instantSpacesSupported = instantSpacesSupported
         self.showTour = showTour
         self.keyName = keyName
         self.isLaunchAtLoginEnabled = isLaunchAtLoginEnabled
@@ -38,6 +40,7 @@ public struct SettingsView: View {
         case labels = "Labels & Clicking"
         case appearance = "Appearance"
         case scrolling = "Scrolling"
+        case spaces = "Mission Control"
         case apps = "Apps"
         case stats = "Stats"
         case advanced = "Advanced"
@@ -51,6 +54,7 @@ public struct SettingsView: View {
             case .labels: "character.cursor.ibeam"
             case .appearance: "paintpalette"
             case .scrolling: "arrow.up.and.down"
+            case .spaces: "rectangle.3.group"
             case .apps: "square.grid.2x2"
             case .stats: "chart.bar"
             case .advanced: "wrench.and.screwdriver"
@@ -92,6 +96,7 @@ public struct SettingsView: View {
                 case .labels: labels
                 case .appearance: appearance
                 case .scrolling: scrolling
+                case .spaces: spaces
                 case .apps: apps
                 case .stats: StatsView(stats: stats, settings: store, appName: context.appName)
                 case .advanced: advanced
@@ -268,6 +273,30 @@ public struct SettingsView: View {
         } footer: {
             Text(
                 "Holding ⇧ while scrolling uses the second speed. It can be slower than the first, for fine scrolling."
+            )
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var spaces: some View {
+        Section {
+            Toggle("Show labels as soon as Mission Control opens", isOn: binding(\.missionControl.autoActivate))
+        } footer: {
+            Text(
+                "Labels go on every window and desktop, with each window's app icon. You can also press your label shortcut while Mission Control is open."
+            )
+            .foregroundStyle(.secondary)
+        }
+        Section {
+            Toggle("Switch desktops instantly with ⌃← and ⌃→", isOn: binding(\.missionControl.instantSpaceSwitching))
+                .disabled(!context.instantSpacesSupported)
+        } header: {
+            Text("Spaces (experimental)")
+        } footer: {
+            Text(
+                context.instantSpacesSupported
+                    ? "Skips the slide animation by sending macOS a very fast swipe. It relies on undocumented behaviour: if it stops working after a macOS update, the keys go back to macOS's usual switching."
+                    : "Not available on this version of macOS yet."
             )
             .foregroundStyle(.secondary)
         }

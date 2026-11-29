@@ -42,7 +42,12 @@ public final class KeyTap: @unchecked Sendable {
         var hyperTapSendsEscape = false
         var hyperHeld = false
         var hyperUsed = false
+        var instantSpaces = false
     }
+
+    /// Events Salad posts itself (e.g. a fallback ⌃→) carry this in their user data, so the tap
+    /// passes them straight through.
+    public static let syntheticMarker: Int64 = 0x5A1AD
 
     /// Caps Lock is remapped to F18 for the Hyper key.
     static let hyperKeyCode: CGKeyCode = 79
@@ -50,6 +55,7 @@ public final class KeyTap: @unchecked Sendable {
     private let state = OSAllocatedUnfairLock(initialState: State())
     private let onKey: @Sendable (KeyInput) -> Void
     private let onShortcut: @Sendable (Int) -> Void
+    private let onSpaceSwitch: @Sendable (Bool) -> Void
     private var port: CFMachPort?
     private var mousePort: CFMachPort?
     private var thread: Thread?
@@ -57,9 +63,20 @@ public final class KeyTap: @unchecked Sendable {
     /// - Parameters:
     ///   - onKey: Called on the tap thread for every key press and release a mode captures.
     ///   - onShortcut: Called on the tap thread with the id of a shortcut that fired.
-    public init(onKey: @escaping @Sendable (KeyInput) -> Void, onShortcut: @escaping @Sendable (Int) -> Void) {
+    ///   - onSpaceSwitch: Called on the tap thread for ⌃← (`false`) and ⌃→ (`true`) while instant
+    ///     Space switching is on.
+    public init(
+        onKey: @escaping @Sendable (KeyInput) -> Void, onShortcut: @escaping @Sendable (Int) -> Void,
+        onSpaceSwitch: @escaping @Sendable (Bool) -> Void = { _ in }
+    ) {
         self.onKey = onKey
         self.onShortcut = onShortcut
+        self.onSpaceSwitch = onSpaceSwitch
+    }
+
+    /// Takes over ⌃← and ⌃→ for instant Space switching (PLAN.md §4.10).
+    public func setInstantSpaces(_ enabled: Bool) {
+        state.withLock { $0.instantSpaces = enabled }
     }
 
     public var isRunning: Bool { port != nil }
@@ -181,10 +198,14 @@ public final class KeyTap: @unchecked Sendable {
         case swallow
         case swallowAndDeliver(KeyInput)
         case shortcut(Int)
+        case spaceSwitch(toRight: Bool)
         case hyperReleasedAlone
     }
 
     private func handleKeyEvent(_ event: CGEvent, isDown: Bool) -> Unmanaged<CGEvent>? {
+        if event.getIntegerValueField(.eventSourceUserData) == Self.syntheticMarker {
+            return Unmanaged.passUnretained(event)
+        }
         let keyCode = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
         let isRepeat = isDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0
         let now = DispatchTime.now().uptimeNanoseconds
@@ -209,6 +230,14 @@ public final class KeyTap: @unchecked Sendable {
                 state.hyperUsed = true
             }
             if isDown { state.modifierTaps.cancel() }
+
+            // ⌃← / ⌃→: instant Space switching, when on and no mode is reading keys.
+            if state.instantSpaces, isDown, !state.passThrough, !state.swallow.isCapturing,
+                keyCode == 123 || keyCode == 124, ModifierSet(cgFlags: flags) == [.control]
+            {
+                state.swallow.markSwallowed(keyCode)
+                return (isRepeat ? .swallow : .spaceSwitch(toRight: keyCode == 124), flags)
+            }
 
             // Salad's own shortcuts, in any mode or none.
             if isDown, !isRepeat, !state.passThrough,
@@ -239,6 +268,9 @@ public final class KeyTap: @unchecked Sendable {
             return nil
         case .shortcut(let id):
             onShortcut(id)
+            return nil
+        case .spaceSwitch(let toRight):
+            onSpaceSwitch(toRight)
             return nil
         case .hyperReleasedAlone:
             Self.postEscape()

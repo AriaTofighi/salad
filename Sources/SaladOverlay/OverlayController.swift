@@ -11,13 +11,19 @@ import SaladKit
 @MainActor
 public final class OverlayController {
     /// One label to draw: its text and the element's frame in AX coordinates.
-    public struct Item: Sendable {
+    public struct Item {
         public let label: String
         public let axFrame: CGRect
+        /// Overrides `labelPosition` for this label (Mission Control centres them).
+        public let position: AppSettings.LabelPosition?
+        /// An app icon drawn under the label (Mission Control thumbnails).
+        public let icon: NSImage?
 
-        public init(label: String, axFrame: CGRect) {
+        public init(label: String, axFrame: CGRect, position: AppSettings.LabelPosition? = nil, icon: NSImage? = nil) {
             self.label = label
             self.axFrame = axFrame
+            self.position = position
+            self.icon = icon
         }
     }
 
@@ -67,7 +73,7 @@ public final class OverlayController {
             let size = layer.bounds.size
             // Label's bottom-left corner, in global Cocoa coordinates.
             let corner: CGPoint
-            switch labelPosition {
+            switch item.position ?? labelPosition {
             case .topLeft: corner = CGPoint(x: cocoa.minX, y: cocoa.maxY - size.height)
             case .leftCenter: corner = CGPoint(x: cocoa.minX, y: cocoa.midY - size.height / 2)
             case .center: corner = CGPoint(x: cocoa.midX - size.width / 2, y: cocoa.midY - size.height / 2)
@@ -77,6 +83,17 @@ public final class OverlayController {
             origin.x = min(max(origin.x, 0), screen.frame.width - layer.bounds.width)
             origin.y = min(max(origin.y, 0), screen.frame.height - layer.bounds.height)
             layer.frame.origin = origin
+            if let icon = item.icon, let image = icon.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                // The app's icon, just below the label.
+                let side: CGFloat = 32
+                let iconLayer = CALayer()
+                iconLayer.contents = image
+                iconLayer.contentsGravity = .resizeAspect
+                iconLayer.frame = CGRect(x: size.width / 2 - side / 2, y: -side - 4, width: side, height: side)
+                iconLayer.shadowOpacity = 0.3
+                iconLayer.shadowRadius = 3
+                layer.addSublayer(iconLayer)
+            }
             root.addSublayer(layer)
             labels.append((item, layer, text))
         }

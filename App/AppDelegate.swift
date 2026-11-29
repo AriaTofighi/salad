@@ -6,6 +6,7 @@ import SaladActions
 import SaladInput
 import SaladKit
 import SaladOverlay
+import SaladSpaces
 import SaladUI
 import ServiceManagement
 import SwiftUI
@@ -24,6 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let recorder = ShortcutRecorder()
     private let stableLabels = StableLabelStore()
     private let stats = StatsStore()
+    private let missionControlWatcher = MissionControlWatcher()
+    private let spaceSwitcher = SpaceSwitchController()
     private var keyTap: KeyTap?
     private var router: ShortcutRouter?
     private var modes: ModeController?
@@ -39,6 +42,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Log.app.info("Salad \(AppInfo.version, privacy: .public) (\(AppInfo.build, privacy: .public)) launched")
 
+        if CommandLine.arguments.contains("--watch-mission-control") {
+            // Debugging aid: logs the Dock's Mission Control notifications for 10 seconds.
+            let watcher = MissionControlWatcher()
+            watcher.start()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+                withExtendedLifetime(watcher) { NSApp.terminate(nil) }
+            }
+            return
+        }
         if let bundleID = Benchmark.requestedDump {
             Task {
                 await Benchmark.dump(bundleID: bundleID, pool: pool)
@@ -110,6 +122,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated { (NSApp.delegate as? AppDelegate)?.router?.fire(id) }
                 }
+            },
+            onSpaceSwitch: { toRight in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        (NSApp.delegate as? AppDelegate)?.spaceSwitcher.handle(toRight: toRight)
+                    }
+                }
             })
         keyTap = tap
 
@@ -118,6 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             keyTap: tap, layout: layout, discovery: discovery, overlay: OverlayController(),
             clicker: Clicker(pool: pool), scrollFinder: ScrollAreaFinder(pool: pool), scroller: Scroller(pool: pool),
             profiles: profiles, enabler: enabler, feedback: feedback, stableLabels: stableLabels, stats: stats,
+            missionControl: MissionControlDiscovery(pool: pool),
             canStart: { [weak self] in self?.ensureReady() ?? false })
 
         router = ShortcutRouter(keyTap: tap) { [weak self] action in
@@ -142,6 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let hyper = settings.hyperKey
         keyTap?.setHyperKey(enabled: hyper.enabled, tapSendsEscape: hyper.tapSendsEscape)
+        keyTap?.setInstantSpaces(settings.missionControl.instantSpaceSwitching && InstantSpaceSwitch.isSupported)
         if hyperApplied != hyper.enabled {
             if hyper.enabled {
                 HyperKeyMapping.enable()
@@ -175,6 +196,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateFrontmostIgnored() {
         let ignored = modes?.isIgnored(NSWorkspace.shared.frontmostApplication) ?? false
         router?.setFrontmostIgnored(isPaused || ignored)
+    }
+
+    // MARK: Mission Control
+
+    private var watchingMissionControl = false
+
+    private func startMissionControlWatcher() {
+        guard !watchingMissionControl else { return }
+        watchingMissionControl = true
+        missionControlWatcher.onOpen = { [weak self] in
+            guard let self else { return }
+            let auto = !self.isPaused && (self.settings?.settings.missionControl.autoActivate ?? false)
+            self.modes?.missionControlDidOpen(autoActivate: auto)
+        }
+        missionControlWatcher.onClose = { [weak self] in self?.modes?.missionControlDidClose() }
+        missionControlWatcher.start()
     }
 
     // MARK: Warm-up
@@ -222,6 +259,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Starts the key tap once Accessibility access exists.
     private func startInput() {
         startWarmUp()
+        startMissionControlWatcher()
         guard let keyTap, !keyTap.isRunning else { return }
         if !keyTap.start() {
             // Trusted but no tap: usually a stale permission entry from an older signature.
@@ -265,7 +303,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     } ?? bundleID
                 },
                 version: "\(AppInfo.version) (\(AppInfo.build))",
-                showTour: { [weak self] in self?.showTour() })
+                showTour: { [weak self] in self?.showTour() },
+                instantSpacesSupported: InstantSpaceSwitch.isSupported)
             let window = NSWindow(
                 contentViewController: NSHostingController(
                     rootView: SettingsView(

@@ -45,5 +45,6 @@ let package = Package(
         .testTarget(name: "SaladHintsTests", dependencies: ["SaladHints"]),
         .testTarget(name: "SaladSearchTests", dependencies: ["SaladSearch"]),
         .testTarget(name: "SaladActionsTests", dependencies: ["SaladActions"]),
+        .testTarget(name: "SaladSpacesTests", dependencies: ["SaladSpaces"]),
     ]
 )

@@ -8,6 +8,7 @@ import SaladInput
 import SaladKit
 import SaladOverlay
 import SaladSearch
+import SaladSpaces
 import SaladUI
 
 /// Runs label mode (PLAN.md F1) and search mode (F2), and performs the actions they pick (F3).
@@ -91,6 +92,9 @@ final class ModeController {
     private let feedback: Feedback
     private let stableLabels: StableLabelStore
     private let stats: StatsStore
+    private let missionControl: MissionControlDiscovery
+    /// Kept up to date by the Mission Control watcher.
+    private(set) var missionControlOpen = false
     private lazy var secureCapture = SecureInputCapture { [weak self] key in self?.handle(key) }
     /// While the welcome tour is open, Salad's own practice window may be labelled.
     var allowsOwnWindows = false
@@ -112,6 +116,7 @@ final class ModeController {
         keyTap: KeyTap, layout: KeyboardLayout, discovery: ElementDiscovery, overlay: OverlayController,
         clicker: Clicker, scrollFinder: ScrollAreaFinder, scroller: Scroller, profiles: AppProfiles,
         enabler: AccessibilityEnabler, feedback: Feedback, stableLabels: StableLabelStore, stats: StatsStore,
+        missionControl: MissionControlDiscovery,
         canStart: @escaping () -> Bool
     ) {
         self.keyTap = keyTap
@@ -127,6 +132,7 @@ final class ModeController {
         self.feedback = feedback
         self.stableLabels = stableLabels
         self.stats = stats
+        self.missionControl = missionControl
 
         // Switching apps mid-mode makes the labels meaningless.
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -150,6 +156,8 @@ final class ModeController {
     /// it from another mode.
     func trigger(_ kind: Kind) {
         switch state {
+        case .idle where kind == .labels && missionControlOpen:
+            startMissionControl()
         case .idle:
             activate(kind)
         case .discovering(let running, _, _) where running == kind:
@@ -592,6 +600,62 @@ final class ModeController {
         inspectorModel.rows = Self.inspectorRows(for: target)
         let cocoa = space.cocoaRect(fromAX: target.frame)
         inspector.show(topCenter: CGPoint(x: cocoa.midX, y: cocoa.minY - 10))
+    }
+
+    // MARK: Mission Control
+
+    /// Mission Control opened: label its thumbnails right away, if the user wants that.
+    func missionControlDidOpen(autoActivate: Bool) {
+        missionControlOpen = true
+        if autoActivate, isIdle { startMissionControl() }
+    }
+
+    func missionControlDidClose() {
+        missionControlOpen = false
+        if currentPID == MissionControl.dockPID, !isIdle { dismiss(reason: "Mission Control closed") }
+    }
+
+    /// Labels Mission Control's window thumbnails and desktops (PLAN.md F11).
+    private func startMissionControl() {
+        guard canStart() else { return }
+        pendingDouble = nil
+        keyTap.disarm()
+        keyTap.isCapturing = true
+        let started = ContinuousClock.now
+        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+            .map(\.processIdentifier)
+
+        let task = Task { [missionControl] in
+            let result = await missionControl.discover(appPIDs: apps)
+            self.presentMissionControl(result, started: started)
+        }
+        state = .discovering(.labels, task: task, pending: [])
+    }
+
+    private func presentMissionControl(_ result: MissionControlDiscovery.Result?, started: ContinuousClock.Instant) {
+        guard case .discovering(.labels, _, let pending) = state else { return }
+        guard let result, !result.elements.isEmpty else {
+            // The watcher was wrong, or Mission Control closed meanwhile: label the app instead.
+            dismiss(reason: "Mission Control not open")
+            missionControlOpen = false
+            return activate(.labels)
+        }
+        profile = nil
+        preferMouse = false
+        let labels = generator.labels(count: result.elements.count)
+        let items = zip(labels, zip(result.elements, result.owners)).map { label, entry in
+            OverlayController.Item(
+                label: label, axFrame: entry.0.frame, position: .center,
+                icon: entry.1.flatMap { NSRunningApplication(processIdentifier: $0)?.icon })
+        }
+        overlay.show(items)
+        state = .labels(
+            LabelSession(pid: result.dockPID, elements: result.elements, matcher: LabelMatcher(labels: labels)))
+        stats.record(.labels)
+        Log.modes.info(
+            "Mission Control: \(result.elements.count, privacy: .public) thumbnails in \(Self.ms(result.duration), privacy: .public) ms, total \(Self.ms(ContinuousClock.now - started), privacy: .public) ms"
+        )
+        for key in pending { handle(key) }
     }
 
     // MARK: Stable labels

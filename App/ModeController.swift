@@ -89,7 +89,11 @@ final class ModeController {
     private var generator = LabelGenerator()
     private let canStart: () -> Bool
     private let feedback: Feedback
+    private let stableLabels: StableLabelStore
+    private let stats: StatsStore
     private lazy var secureCapture = SecureInputCapture { [weak self] key in self?.handle(key) }
+    /// While the welcome tour is open, Salad's own practice window may be labelled.
+    var allowsOwnWindows = false
     /// Current settings, applied live by `apply(_:)`.
     private var settings = AppSettings()
 
@@ -107,7 +111,8 @@ final class ModeController {
     init(
         keyTap: KeyTap, layout: KeyboardLayout, discovery: ElementDiscovery, overlay: OverlayController,
         clicker: Clicker, scrollFinder: ScrollAreaFinder, scroller: Scroller, profiles: AppProfiles,
-        enabler: AccessibilityEnabler, feedback: Feedback, canStart: @escaping () -> Bool
+        enabler: AccessibilityEnabler, feedback: Feedback, stableLabels: StableLabelStore, stats: StatsStore,
+        canStart: @escaping () -> Bool
     ) {
         self.keyTap = keyTap
         self.layout = layout
@@ -120,6 +125,8 @@ final class ModeController {
         self.scroller = scroller
         self.canStart = canStart
         self.feedback = feedback
+        self.stableLabels = stableLabels
+        self.stats = stats
 
         // Switching apps mid-mode makes the labels meaningless.
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -182,6 +189,7 @@ final class ModeController {
         scroller.physics.dashSpeed = CGFloat(settings.scrolling.dashSpeed)
         clicker.restoresCursor = settings.clicking.restoreCursor
         feedback.settings = settings.sounds
+        stats.isEnabled = settings.stats.enabled
     }
 
     /// Whether Salad stays out of this app's way.
@@ -195,7 +203,7 @@ final class ModeController {
     private func activate(_ kind: Kind) {
         guard canStart() else { return }
         guard let app = NSWorkspace.shared.frontmostApplication,
-            app.processIdentifier != ProcessInfo.processInfo.processIdentifier, !isIgnored(app)
+            app.processIdentifier != ProcessInfo.processInfo.processIdentifier || allowsOwnWindows, !isIgnored(app)
         else { return }
         if SecureInput.isEnabled {
             // The tap can't see keys now; read them through Salad's own window instead.
@@ -204,7 +212,9 @@ final class ModeController {
         startDiscovery(kind, pid: app.processIdentifier, appName: app.localizedName ?? app.bundleIdentifier ?? "app")
     }
 
-    private func startDiscovery(_ kind: Kind, pid: pid_t, appName: String) {
+    /// - Parameter chained: Started by the click chain, not by the user: an empty result just
+    ///   ends quietly.
+    private func startDiscovery(_ kind: Kind, pid: pid_t, appName: String, chained: Bool = false) {
         guard let visibleArea = Self.visibleArea() else { return }
         pendingDouble = nil
         keyTap.disarm()
@@ -236,28 +246,29 @@ final class ModeController {
                 if warmUp > .zero { try? await Task.sleep(for: warmUp) }
                 let result = await discovery.discover(
                     pid: pid, visibleArea: visibleArea, collectText: kind == .search, webDetection: detection)
-                self.present(result, kind: kind, appName: appName, started: started)
+                self.present(result, kind: kind, appName: appName, started: started, chained: chained)
             }
         }
         state = .discovering(kind, task: task, pending: [])
     }
 
     private func present(
-        _ result: ElementDiscovery.Result, kind: Kind, appName: String, started: ContinuousClock.Instant
+        _ result: ElementDiscovery.Result, kind: Kind, appName: String, started: ContinuousClock.Instant,
+        chained: Bool = false
     ) {
         guard case .discovering(kind, _, let pending) = state else { return }  // dismissed meanwhile
 
         guard !result.elements.isEmpty else {
             Log.modes.notice(
                 "Nothing to label in \(appName, privacy: .public) (\(result.scope.rawValue, privacy: .public))")
-            feedback.warning()
+            if !chained { feedback.warning() }
             dismiss(reason: "nothing to label")
             return
         }
 
         switch kind {
         case .labels:
-            let labels = generator.labels(count: result.elements.count)
+            let labels = assignLabels(to: result.elements, pid: result.pid)
             overlay.show(zip(labels, result.elements).map { OverlayController.Item(label: $0, axFrame: $1.frame) })
             state = .labels(
                 LabelSession(pid: result.pid, elements: result.elements, matcher: LabelMatcher(labels: labels)))
@@ -272,6 +283,7 @@ final class ModeController {
             return
         }
 
+        if !chained { stats.record(kind == .search ? .search : .labels) }
         let done = ContinuousClock.now
         Log.modes.info(
             "\(kind.rawValue, privacy: .public): \(result.elements.count, privacy: .public) elements in \(appName, privacy: .public) (\(result.scope.rawValue, privacy: .public), \(result.nodesVisited, privacy: .public) nodes). Discovery \(Self.ms(result.duration), privacy: .public) ms, total \(Self.ms(done - started), privacy: .public) ms"
@@ -287,6 +299,7 @@ final class ModeController {
             dismiss(reason: "nothing to scroll")
             return
         }
+        stats.record(.scroll)
         let session = ScrollSession(pid: result.pid, areas: result.areas, active: result.initial)
         state = .scroll(session)
         activateArea(session)
@@ -414,6 +427,7 @@ final class ModeController {
             return startDiscovery(.scroll, pid: session.pid, appName: app?.localizedName ?? "app")
         case KeyCode.space, KeyCode.returnKey, KeyCode.keypadEnter:
             if !session.matcher.typed.isEmpty, let only = session.matcher.onlyCandidate {
+                remember(only, in: session)
                 act(ClickAction.forConfirm(modifiers: key.modifiers), on: session.elements[only], pid: session.pid)
             }
             return
@@ -434,6 +448,7 @@ final class ModeController {
         switch session.matcher.type(character) {
         case .matched(let index):
             // Modifiers held on the last letter pick the action, e.g. ⇧ for right-click.
+            remember(index, in: session)
             act(ClickAction.forConfirm(modifiers: key.modifiers), on: session.elements[index], pid: session.pid)
         case .narrowed:
             state = .labels(session)
@@ -579,6 +594,51 @@ final class ModeController {
         inspector.show(topCenter: CGPoint(x: cocoa.midX, y: cocoa.minY - 10))
     }
 
+    // MARK: Stable labels
+
+    /// Labels for `elements`: remembered ones where possible (PLAN.md §4.4), fresh ones around them.
+    ///
+    /// A remembered label is used only when its element's signature appears once on screen
+    /// (two identical "Delete" buttons can't share one label), when it can be typed with the
+    /// current letters, and when it doesn't clash with another remembered label shown.
+    private func assignLabels(to elements: [UIElementSnapshot], pid: pid_t) -> [String] {
+        guard settings.labels.stableLabels,
+            let bundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        else { return generator.labels(count: elements.count) }
+
+        let remembered = stableLabels.labels(for: bundleID)
+        guard !remembered.isEmpty else { return generator.labels(count: elements.count) }
+        let alphabet = Set(generator.alphabet)
+        var counts: [String: Int] = [:]
+        for element in elements { counts[element.signature, default: 0] += 1 }
+
+        var fixed: [Int: String] = [:]
+        var used = Set<String>()
+        for (index, element) in elements.enumerated() where counts[element.signature] == 1 {
+            guard let label = remembered[element.signature]?.label, label.allSatisfy(alphabet.contains),
+                !used.contains(where: { LabelGenerator.conflict($0, label) })
+            else { continue }
+            fixed[index] = label
+            used.insert(label)
+        }
+
+        var fresh = generator.labels(count: elements.count - fixed.count, avoiding: used).makeIterator()
+        return elements.indices.map { fixed[$0] ?? fresh.next() ?? "" }
+    }
+
+    /// Remembers the label an element was clicked with.
+    private func remember(_ index: Int, in session: LabelSession) {
+        guard settings.labels.stableLabels,
+            let bundleID = NSRunningApplication(processIdentifier: session.pid)?.bundleIdentifier
+        else { return }
+        let element = session.elements[index]
+        // Only an element that's unique on screen can be told apart next time.
+        guard session.elements.filter({ $0.signature == element.signature }).count == 1 else { return }
+        stableLabels.record(
+            session.matcher.labels[index], signature: element.signature, bundleID: bundleID, name: element.title,
+            role: element.role)
+    }
+
     // MARK: Acting
 
     private func act(_ action: ClickAction, on target: UIElementSnapshot, pid: pid_t) {
@@ -586,12 +646,44 @@ final class ModeController {
         Log.modes.info("\(action.rawValue, privacy: .public): \(target.role, privacy: .public)")
         let method = clicker.perform(action, on: target, pid: pid, preferMouse: preferMouse)
         feedback.click()
+        stats.recordClick(bundleID: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier)
 
         // Return again soon after a mouse click makes it a double-click.
         if action == .click, method == .mouse {
             let interval = Duration.milliseconds(Int(min(NSEvent.doubleClickInterval, 0.5) * 1000))
             pendingDouble = (target, pid, ContinuousClock.now + interval)
             keyTap.arm(keyCode: KeyCode.returnKey, for: interval)
+        }
+        chain(after: action, on: target, pid: pid)
+    }
+
+    /// Roles where the click chain stops: the user wants to type now.
+    static let textInputRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
+
+    /// The click chain (PLAN.md F6): once the app has reacted to the click, labels come back,
+    /// so menus, submenus and multi-step dialogs can be clicked through without the shortcut.
+    private func chain(after action: ClickAction, on target: UIElementSnapshot, pid: pid_t) {
+        let mode = settings.clicking.clickChain
+        guard mode != .off, action != .hover, action != .focus,
+            !Self.textInputRoles.contains(target.role), target.subrole != "AXSearchField"
+        else { return }
+
+        Task { @MainActor [weak self] in
+            let outcome = await UISettleWaiter.wait(pid: pid)
+            guard let self else { return }
+            // A pending double-click owns Return for a moment; let it play out first.
+            if let pending = self.pendingDouble {
+                let remaining = pending.deadline - ContinuousClock.now
+                if remaining > .zero { try? await Task.sleep(for: remaining) }
+            }
+            guard self.isIdle, mode == .always || outcome.menuOpened else { return }
+            // The click may have switched apps (opened a link elsewhere): chain only in the same app.
+            guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
+                NSWorkspace.shared.frontmostApplication?.processIdentifier == pid || outcome.menuOpened
+            else { return }
+            Log.modes.info(
+                "Click chain: labels again (\(outcome.menuOpened ? "menu opened" : "after click", privacy: .public))")
+            self.startDiscovery(.labels, pid: pid, appName: app.localizedName ?? "app", chained: true)
         }
     }
 

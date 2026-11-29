@@ -66,6 +66,32 @@ struct LabelGeneratorTests {
         #expect(labels.contains { $0.hasPrefix("z") })
     }
 
+    @Test("reserved labels are avoided, and the whole set stays prefix-free", arguments: [1, 5, 26, 40, 300])
+    func reserved(count: Int) {
+        let reserved: Set<String> = ["fj", "dk", "zz"]
+        let labels = generator.labels(count: count, avoiding: reserved)
+        #expect(labels.count == count)
+        #expect(labels.allSatisfy { label in !reserved.contains { LabelGenerator.conflict(label, $0) } })
+        #expect(isPrefixFree(labels + reserved))
+    }
+
+    @Test("a reserved two-letter label costs its first letter only that prefix")
+    func reservedCost() {
+        // "fj" reserved: "f" can't be a label any more, but "fd", "fk"… can.
+        let labels = generator.labels(count: 30, avoiding: ["fj"])
+        #expect(!labels.contains("f"))
+        #expect(labels.contains("j"))
+        #expect(labels.filter { $0.count == 1 }.count == 25)
+    }
+
+    @Test("conflicts are equality or a shared start")
+    func conflicts() {
+        #expect(LabelGenerator.conflict("f", "fj"))
+        #expect(LabelGenerator.conflict("fj", "f"))
+        #expect(LabelGenerator.conflict("fj", "fj"))
+        #expect(!LabelGenerator.conflict("fj", "fk"))
+    }
+
     @Test("a custom alphabet is respected")
     func customAlphabet() {
         let custom = LabelGenerator(alphabet: ["a", "b"])

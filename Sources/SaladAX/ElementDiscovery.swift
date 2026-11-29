@@ -80,10 +80,18 @@ public final class ElementDiscovery: Sendable {
             webAreasWalked: walk.webAreasWalked, duration: ContinuousClock.now - start)
     }
 
-    /// Context menus show up as `AXMenu` children of the app; menu bar menus hang off the
-    /// selected `AXMenuBarItem`.
+    /// Context menus show up as `AXMenu` children of the app, pop-up button menus through the
+    /// focused element, and menu bar menus hang off the selected `AXMenuBarItem`.
     private static func openMenus(of app: AXElement) -> [AXElement] {
         var menus = app.elements("AXChildren").filter { $0.string("AXRole") == "AXMenu" }
+        // A pop-up button's menu hangs off the button, not the app; it has keyboard focus while open.
+        if menus.isEmpty, let focused = app.element("AXFocusedUIElement") {
+            switch focused.string("AXRole") {
+            case "AXMenu": menus = [focused]
+            case "AXMenuItem": if let menu = focused.element("AXParent") { menus = [menu] }
+            default: break
+            }
+        }
         if menus.isEmpty, let menuBar = app.element("AXMenuBar") {
             for item in menuBar.elements("AXChildren") where item.bool("AXSelected") == true {
                 menus += item.elements("AXChildren").filter { $0.string("AXRole") == "AXMenu" }

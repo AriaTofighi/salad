@@ -8,8 +8,11 @@ import SwiftUI
 public struct AccessibilityStepView: View {
     private let permission: AccessibilityPermission
     private let onContinue: () -> Void
+    /// The welcome tour has its own Continue button.
+    private let showsContinue: Bool
 
-    public init(permission: AccessibilityPermission, onContinue: @escaping () -> Void) {
+    public init(permission: AccessibilityPermission, onContinue: @escaping () -> Void, showsContinue: Bool = true) {
+        self.showsContinue = showsContinue
         self.permission = permission
         self.onContinue = onContinue
     }
@@ -43,9 +46,11 @@ public struct AccessibilityStepView: View {
                     }
                     .keyboardShortcut(.defaultAction)
                 }
-                Button("Continue", action: onContinue)
-                    .disabled(!permission.isGranted)
-                    .keyboardShortcut(permission.isGranted ? .defaultAction : nil)
+                if showsContinue {
+                    Button("Continue", action: onContinue)
+                        .disabled(!permission.isGranted)
+                        .keyboardShortcut(permission.isGranted ? .defaultAction : nil)
+                }
             }
 
             if !permission.isGranted {

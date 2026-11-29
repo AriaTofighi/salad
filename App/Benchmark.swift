@@ -97,6 +97,16 @@ enum Benchmark {
                 )
             }
 
+            // Stable labels only apply to elements whose signature is unique on screen.
+            if let last {
+                var counts: [String: Int] = [:]
+                for element in last.elements { counts[element.signature, default: 0] += 1 }
+                let unique = last.elements.filter { counts[$0.signature] == 1 }.count
+                log.notice(
+                    "bench \(bundleID, privacy: .public) signatures: \(unique, privacy: .public)/\(last.elements.count, privacy: .public) unique"
+                )
+            }
+
             // Scroll mode finds scroll areas instead.
             let finder = ScrollAreaFinder(pool: pool)
             let scroll = await finder.find(pid: app.processIdentifier, visibleArea: area, cursor: .zero)

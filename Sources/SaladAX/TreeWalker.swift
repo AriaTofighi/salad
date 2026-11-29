@@ -39,10 +39,15 @@ public enum TreeWalker {
     }
 
     /// Attributes read for every node in one batched call.
-    private static let batch = ["AXRole", "AXSubrole", "AXPosition", "AXSize", "AXTitle", "AXDescription", "AXEnabled"]
+    private static let batch = [
+        "AXRole", "AXSubrole", "AXPosition", "AXSize", "AXTitle", "AXDescription", "AXEnabled", "AXIdentifier",
+    ]
 
     /// Extra attributes read only for labelled elements when text is collected.
-    private static let textBatch = ["AXHelp", "AXPlaceholderValue", "AXIdentifier", "AXRoleDescription"]
+    private static let textBatch = ["AXHelp", "AXPlaceholderValue", "AXRoleDescription"]
+
+    /// How many ancestor roles go into an element's signature.
+    static let signatureAncestors = 5
 
     /// Roles the scroll-area search never descends into: controls hold no scroll areas.
     static let scrollSearchLeafRoles: Set<String> =
@@ -67,9 +72,12 @@ public enum TreeWalker {
         // `owner`: index in `result.elements` of the nearest labelled ancestor (e.g. a sidebar
         // row). Probed roles (text, images, groups) inside it are part of that control, not
         // separate targets, and their text describes it.
-        var stack: [(element: AXElement, depth: Int, clip: CGRect, owner: Int?)] = [(root, 0, clip, nil)]
+        // `ancestry`: the roles of the last few ancestors, for stable-label signatures.
+        var stack: [(element: AXElement, depth: Int, clip: CGRect, owner: Int?, ancestry: [String])] = [
+            (root, 0, clip, nil, [])
+        ]
 
-        while let (element, depth, parentClip, owner) = stack.popLast() {
+        while let (element, depth, parentClip, owner, ancestry) = stack.popLast() {
             guard result.nodesVisited < options.limits.maxNodes else {
                 result.hitNodeLimit = true
                 return
@@ -92,11 +100,15 @@ public enum TreeWalker {
             }
 
             let labelled = consider(
-                node, depth: depth, clip: parentClip, insideLabel: owner != nil, options: options, into: &result)
+                node, depth: depth, clip: parentClip, insideLabel: owner != nil, ancestry: ancestry, options: options,
+                into: &result)
 
             // Web content: the fast query replaces walking it.
             if node.role == "AXWebArea", options.webDetection == .fast {
-                if queryWeb(node, depth: depth, clip: parentClip, options: options, into: &result) {
+                if queryWeb(
+                    node, depth: depth, clip: parentClip, ancestry: ancestry + [node.role], options: options,
+                    into: &result)
+                {
                     result.webAreasQueried += 1
                     continue
                 }
@@ -113,8 +125,9 @@ public enum TreeWalker {
             }
 
             // Push in reverse so children are visited in their natural order.
+            let childAncestry = Array((ancestry + [node.role]).suffix(signatureAncestors))
             for child in children(of: element, role: node.role).reversed() {
-                stack.append((child, depth + 1, childClip, labelled ?? owner))
+                stack.append((child, depth + 1, childClip, labelled ?? owner, childAncestry))
             }
         }
     }
@@ -130,6 +143,7 @@ public enum TreeWalker {
         let title: String?
         let description: String?
         let enabled: Bool
+        let identifier: String?
 
         init?(_ element: AXElement) {
             let values = element.values(TreeWalker.batch)
@@ -141,13 +155,15 @@ public enum TreeWalker {
             title = TreeWalker.nonEmpty(values[4] as? String)
             description = TreeWalker.nonEmpty(values[5] as? String)
             enabled = (values[6] as? Bool) ?? true
+            identifier = TreeWalker.nonEmpty(values[7] as? String)
         }
     }
 
     /// Adds `node` to the results if it's actionable and visible.
     /// - Returns: Its index in `result.elements`, or `nil` if it wasn't added.
     private static func consider(
-        _ node: Node, depth: Int, clip: CGRect, insideLabel: Bool, options: Options, into result: inout Result
+        _ node: Node, depth: Int, clip: CGRect, insideLabel: Bool, ancestry: [String], options: Options,
+        into result: inout Result
     ) -> Int? {
         let isProbed = Actionability.probedRoles.contains(node.role)
         guard node.enabled, !(isProbed && insideLabel), let frame = node.frame else { return nil }
@@ -159,13 +175,12 @@ public enum TreeWalker {
         let actions: [String]? = isProbed ? node.element.actionNames() : nil
         guard Actionability.isActionable(role: node.role, actions: actions) else { return nil }
 
-        var text = ElementText(title: node.title, description: node.description)
+        var text = ElementText(title: node.title, description: node.description, identifier: node.identifier)
         if options.collectText {
             let extra = node.element.values(textBatch)
             text.help = nonEmpty(extra[0] as? String)
             text.placeholder = nonEmpty(extra[1] as? String)
-            text.identifier = nonEmpty(extra[2] as? String)
-            text.roleDescription = nonEmpty(extra[3] as? String)
+            text.roleDescription = nonEmpty(extra[2] as? String)
             if node.role == "AXStaticText", node.title == nil, node.description == nil {
                 text.content = nonEmpty(node.element.string("AXValue")).map { String($0.prefix(160)) }
             } else if node.title == nil, node.description == nil, Actionability.leafRoles.contains(node.role) {
@@ -182,7 +197,10 @@ public enum TreeWalker {
         result.elements.append(
             UIElementSnapshot(
                 element: node.element, role: node.role, subrole: node.subrole, text: text, frame: visible,
-                canPress: Actionability.prefersPress(role: node.role, actions: actions), depth: depth))
+                canPress: Actionability.prefersPress(role: node.role, actions: actions), depth: depth,
+                signature: ElementSignature.make(
+                    ancestry: ancestry, role: node.role, subrole: node.subrole, identifier: node.identifier,
+                    name: node.title ?? node.description)))
         return result.elements.count - 1
     }
 
@@ -191,7 +209,7 @@ public enum TreeWalker {
     /// Runs the fast predicate query on a web area.
     /// - Returns: `false` if the engine doesn't support it, so the caller walks instead.
     private static func queryWeb(
-        _ webArea: Node, depth: Int, clip: CGRect, options: Options, into result: inout Result
+        _ webArea: Node, depth: Int, clip: CGRect, ancestry: [String], options: Options, into result: inout Result
     ) -> Bool {
         var webClip = clip
         if let frame = webArea.frame, !frame.isEmpty { webClip = clip.intersection(frame) }
@@ -207,7 +225,9 @@ public enum TreeWalker {
             for element in found where seen.insert(element).inserted {
                 result.nodesVisited += 1
                 guard let node = Node(element) else { continue }
-                _ = consider(node, depth: depth + 1, clip: webClip, insideLabel: false, options: options, into: &result)
+                _ = consider(
+                    node, depth: depth + 1, clip: webClip, insideLabel: false, ancestry: ancestry, options: options,
+                    into: &result)
             }
         }
         return answered

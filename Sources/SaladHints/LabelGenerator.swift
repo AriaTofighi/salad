@@ -23,14 +23,29 @@ public struct LabelGenerator: Sendable {
     }
 
     /// `count` labels, shortest and most comfortable first.
-    public func labels(count: Int) -> [String] {
+    ///
+    /// - Parameter reserved: Labels already taken (stable labels). The result never uses them,
+    ///   never starts with one and is never the start of one, so together they stay
+    ///   prefix-free. `reserved` itself must be prefix-free.
+    public func labels(count: Int, avoiding reserved: Set<String> = []) -> [String] {
         guard count > 0 else { return [] }
+        let reserved = reserved.filter { !$0.isEmpty }
         var leaves = alphabet.map { String($0) }
+
+        // A leaf that starts a reserved label can't be used, but its longer forms can: expand it.
+        func startsReserved(_ leaf: String) -> Bool {
+            reserved.contains { $0.count > leaf.count && $0.hasPrefix(leaf) }
+        }
+        while let index = leaves.firstIndex(where: startsReserved) {
+            let prefix = leaves.remove(at: index)
+            leaves += alphabet.map { prefix + String($0) }
+        }
+        leaves.removeAll { reserved.contains($0) }
 
         while leaves.count < count {
             // Expand the least comfortable label among the shortest ones. Every expansion
             // swaps one label for `alphabet.count` labels one character longer.
-            let shortest = leaves[0].count
+            let shortest = leaves.map(\.count).min() ?? 1
             let index = leaves.lastIndex { $0.count == shortest } ?? leaves.count - 1
             let prefix = leaves.remove(at: index)
             leaves += alphabet.map { prefix + String($0) }
@@ -41,5 +56,10 @@ public struct LabelGenerator: Sendable {
             return a.map { rank[$0] ?? 0 }.lexicographicallyPrecedes(b.map { rank[$0] ?? 0 })
         }
         return Array(sorted.prefix(count))
+    }
+
+    /// Whether two labels clash: equal, or one starts the other.
+    public static func conflict(_ a: String, _ b: String) -> Bool {
+        a.hasPrefix(b) || b.hasPrefix(a)
     }
 }

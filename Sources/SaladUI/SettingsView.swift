@@ -13,11 +13,14 @@ public struct SettingsContext {
     public var setLaunchAtLogin: (Bool) -> Void
     public var appName: (String) -> String
     public var version: String
+    public var showTour: () -> Void
 
     public init(
         keyName: @escaping (UInt16) -> String, isLaunchAtLoginEnabled: @escaping () -> Bool,
-        setLaunchAtLogin: @escaping (Bool) -> Void, appName: @escaping (String) -> String, version: String
+        setLaunchAtLogin: @escaping (Bool) -> Void, appName: @escaping (String) -> String, version: String,
+        showTour: @escaping () -> Void = {}
     ) {
+        self.showTour = showTour
         self.keyName = keyName
         self.isLaunchAtLoginEnabled = isLaunchAtLoginEnabled
         self.setLaunchAtLogin = setLaunchAtLogin
@@ -36,6 +39,7 @@ public struct SettingsView: View {
         case appearance = "Appearance"
         case scrolling = "Scrolling"
         case apps = "Apps"
+        case stats = "Stats"
         case advanced = "Advanced"
         case about = "About"
 
@@ -48,6 +52,7 @@ public struct SettingsView: View {
             case .appearance: "paintpalette"
             case .scrolling: "arrow.up.and.down"
             case .apps: "square.grid.2x2"
+            case .stats: "chart.bar"
             case .advanced: "wrench.and.screwdriver"
             case .about: "info.circle"
             }
@@ -55,13 +60,20 @@ public struct SettingsView: View {
     }
 
     private let store: SettingsStore
+    private let stableLabels: StableLabelStore
+    private let stats: StatsStore
     private let context: SettingsContext
     private let recorder: ShortcutRecorder
     @State private var pane: Pane? = .general
     @State private var launchAtLogin = false
 
-    public init(store: SettingsStore, context: SettingsContext, recorder: ShortcutRecorder) {
+    public init(
+        store: SettingsStore, stableLabels: StableLabelStore, stats: StatsStore, context: SettingsContext,
+        recorder: ShortcutRecorder
+    ) {
         self.store = store
+        self.stableLabels = stableLabels
+        self.stats = stats
         self.context = context
         self.recorder = recorder
     }
@@ -81,6 +93,7 @@ public struct SettingsView: View {
                 case .appearance: appearance
                 case .scrolling: scrolling
                 case .apps: apps
+                case .stats: StatsView(stats: stats, settings: store, appName: context.appName)
                 case .advanced: advanced
                 case .about: about
                 }
@@ -108,6 +121,9 @@ public struct SettingsView: View {
                     context.setLaunchAtLogin(enabled)
                     launchAtLogin = context.isLaunchAtLoginEnabled()  // macOS may need approval first
                 }
+        }
+        Section {
+            Button("Show Welcome Tour") { context.showTour() }
         }
         Section("Sounds") {
             Toggle("Play a sound when Salad clicks", isOn: binding(\.sounds.clicks))
@@ -168,16 +184,35 @@ public struct SettingsView: View {
             .foregroundStyle(.secondary)
         }
         Section {
+            Toggle("Clicked controls keep their label", isOn: binding(\.labels.stableLabels))
+            if store.settings.labels.stableLabels {
+                StableLabelsEditor(
+                    store: stableLabels, alphabet: store.settings.labels.cleanedAlphabet, appName: context.appName)
+            }
+        } header: {
+            Text("Stable labels")
+        } footer: {
+            Text(
+                "After you click something with a label of two or more letters, it gets the same label next time. Change or remove remembered labels here; labels not used for 30 days are forgotten."
+            )
+            .foregroundStyle(.secondary)
+        }
+        Section {
             Picker("Finding controls on web pages", selection: binding(\.clicking.webDetection)) {
                 Text("Fast").tag(DetectionMode.fast)
                 Text("Exhaustive").tag(DetectionMode.exhaustive)
+            }
+            Picker("Show labels again after a click", selection: binding(\.clicking.clickChain)) {
+                Text("Never").tag(AppSettings.ClickChain.off)
+                Text("When a menu opens").tag(AppSettings.ClickChain.menus)
+                Text("Always").tag(AppSettings.ClickChain.always)
             }
             Toggle("Put the pointer back after clicking", isOn: binding(\.clicking.restoreCursor))
         } header: {
             Text("Clicking")
         } footer: {
             Text(
-                "Exhaustive also finds clickable things that aren't marked as buttons or links, but is slower on big pages. You can choose per app under Apps."
+                "Showing labels again lets you click through menus and dialogs in one go; it stops at text fields and with Esc. Exhaustive also finds clickable things that aren't marked as buttons or links, but is slower on big pages. You can choose per app under Apps."
             )
             .foregroundStyle(.secondary)
         }
@@ -425,5 +460,77 @@ private struct LabelPreview: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// Lists remembered labels by app, for renaming or removing them (PLAN.md §4.4).
+private struct StableLabelsEditor: View {
+    let store: StableLabelStore
+    let alphabet: [Character]
+    let appName: (String) -> String
+
+    var body: some View {
+        if store.apps.isEmpty {
+            Text("No labels remembered yet.").foregroundStyle(.secondary)
+        } else {
+            ForEach(store.apps.keys.sorted { appName($0) < appName($1) }, id: \.self) { bundleID in
+                DisclosureGroup {
+                    let entries = store.labels(for: bundleID).sorted { $0.value.label < $1.value.label }
+                    ForEach(entries, id: \.key) { signature, entry in
+                        StableLabelRow(
+                            store: store, bundleID: bundleID, signature: signature, entry: entry, alphabet: alphabet)
+                    }
+                    Button("Forget All for \(appName(bundleID))", role: .destructive) {
+                        store.removeAll(bundleID: bundleID)
+                    }
+                    .buttonStyle(.link)
+                } label: {
+                    LabeledContent(appName(bundleID), value: "\(store.labels(for: bundleID).count)")
+                }
+            }
+            Button("Forget All Labels", role: .destructive) { store.removeAll() }
+        }
+    }
+}
+
+private struct StableLabelRow: View {
+    let store: StableLabelStore
+    let bundleID: String
+    let signature: String
+    let entry: StableLabel
+    let alphabet: [Character]
+    @State private var text = ""
+    @State private var problem: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                TextField("Label", text: $text)
+                    .font(.system(.body, design: .monospaced))
+                    .frame(width: 70)
+                    .onSubmit(save)
+                    .onAppear { text = entry.label.uppercased() }
+                Text(entry.name ?? "Unnamed")
+                Text(entry.role.replacingOccurrences(of: "AX", with: ""))
+                    .foregroundStyle(.secondary)
+                    .font(.caption)
+                Spacer()
+                Button {
+                    store.remove(signature: signature, bundleID: bundleID)
+                } label: {
+                    Image(systemName: "minus.circle")
+                }
+                .buttonStyle(.borderless)
+                .help("Forget this label")
+            }
+            if let problem {
+                Text(problem).font(.caption).foregroundStyle(.red)
+            }
+        }
+    }
+
+    private func save() {
+        problem = store.setLabel(text, signature: signature, bundleID: bundleID, alphabet: alphabet)
+        if problem == nil { text = text.uppercased() }
     }
 }

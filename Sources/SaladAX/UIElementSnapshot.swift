@@ -53,13 +53,15 @@ public struct UIElementSnapshot: Sendable {
     /// Whether `AXPress` is expected to work, so clicking needn't move the mouse.
     public let canPress: Bool
     public let depth: Int
+    /// Identifies "the same control" across activations, for stable labels (PLAN.md §4.4).
+    public let signature: String
 
     /// Title or description, for logs.
     public var title: String? { text.displayName }
 
     public init(
         element: AXElement, role: String, subrole: String?, text: ElementText = ElementText(), frame: CGRect,
-        canPress: Bool, depth: Int
+        canPress: Bool, depth: Int, signature: String = ""
     ) {
         self.element = element
         self.role = role
@@ -68,6 +70,7 @@ public struct UIElementSnapshot: Sendable {
         self.frame = frame
         self.canPress = canPress
         self.depth = depth
+        self.signature = signature
     }
 }
 
@@ -112,5 +115,22 @@ public enum Actionability {
         guard !mouseClickRoles.contains(role) else { return false }
         if let actions { return actions.contains("AXPress") }
         return actionableRoles.contains(role)
+    }
+}
+
+/// Builds element signatures for stable labels (PLAN.md §4.4).
+///
+/// A signature is the roles of the element's last few ancestors, its role and subrole, its
+/// identifier and its name. Positions are left out, so a window can move or resize; window
+/// titles are left out, so the same toolbar button keeps its label in every document.
+public enum ElementSignature {
+    public static func make(
+        ancestry: [String], role: String, subrole: String?, identifier: String?, name: String?
+    ) -> String {
+        let path = ancestry.map { $0.replacingOccurrences(of: "AX", with: "") }.joined(separator: "/")
+        let kind =
+            role.replacingOccurrences(of: "AX", with: "")
+            + (subrole.map { ":" + $0.replacingOccurrences(of: "AX", with: "") } ?? "")
+        return "\(path)>\(kind)#\(identifier ?? "")@\(name.map { String($0.prefix(80)) } ?? "")"
     }
 }

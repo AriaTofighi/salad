@@ -22,12 +22,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settings: SettingsStore?
     private let layout = KeyboardLayout()
     private let recorder = ShortcutRecorder()
+    private let stableLabels = StableLabelStore()
+    private let stats = StatsStore()
     private var keyTap: KeyTap?
     private var router: ShortcutRouter?
     private var modes: ModeController?
     private var statusItem: StatusItemController?
     private var onboardingWindow: NSWindow?
     private var settingsWindow: NSWindow?
+    private var tourWindow: NSWindow?
+    private let tour = OnboardingModel()
+    private static let tourCompletedKey = "onboardingCompleted"
     private var isPaused = false
     private var hyperApplied: Bool?
 
@@ -73,9 +78,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings = store
         store.observe { [weak self] settings in self?.apply(settings) }
 
-        if permission.isGranted {
-            startInput()
-        } else {
+        if permission.isGranted { startInput() }
+        if !UserDefaults.standard.bool(forKey: Self.tourCompletedKey) {
+            showTour()
+        } else if !permission.isGranted {
             showOnboarding()
         }
     }
@@ -83,6 +89,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         permission.stopMonitoring()
         settings?.saveNow()
+        stableLabels.saveNow()
+        stats.saveNow()
         enabler.restoreAll()
         // Give Caps Lock back. Salad turns the Hyper key on again at its next launch.
         if hyperApplied == true { HyperKeyMapping.disable() }
@@ -109,7 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         modes = ModeController(
             keyTap: tap, layout: layout, discovery: discovery, overlay: OverlayController(),
             clicker: Clicker(pool: pool), scrollFinder: ScrollAreaFinder(pool: pool), scroller: Scroller(pool: pool),
-            profiles: profiles, enabler: enabler, feedback: feedback,
+            profiles: profiles, enabler: enabler, feedback: feedback, stableLabels: stableLabels, stats: stats,
             canStart: { [weak self] in self?.ensureReady() ?? false })
 
         router = ShortcutRouter(keyTap: tap) { [weak self] action in
@@ -129,6 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         modes?.apply(settings)
         router?.apply(settings.shortcuts)
+        tour.labelShortcutText = shortcutName(for: .labels) ?? "your label shortcut"
         updateFrontmostIgnored()
 
         let hyper = settings.hyperKey
@@ -255,10 +264,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "")
                     } ?? bundleID
                 },
-                version: "\(AppInfo.version) (\(AppInfo.build))")
+                version: "\(AppInfo.version) (\(AppInfo.build))",
+                showTour: { [weak self] in self?.showTour() })
             let window = NSWindow(
                 contentViewController: NSHostingController(
-                    rootView: SettingsView(store: store, context: context, recorder: recorder)))
+                    rootView: SettingsView(
+                        store: store, stableLabels: stableLabels, stats: stats, context: context, recorder: recorder)))
             window.title = "Salad Settings"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             window.setContentSize(CGSize(width: 760, height: 540))
@@ -268,6 +279,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         settingsWindow?.center()
         settingsWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+
+    /// The welcome tour (PLAN.md §4.15). Shown once; reopened from Settings → General.
+    private func showTour() {
+        onboardingWindow?.close()
+        permission.startMonitoring()
+        modes?.allowsOwnWindows = true
+
+        tour.step = .welcome
+        tour.useHyperSet = { [weak self] in
+            self?.settings?.update { settings in
+                settings.hyperKey.enabled = true
+                settings.shortcuts.labels = .chord(keyCode: 3, modifiers: .hyper)  // F
+                settings.shortcuts.search = .chord(keyCode: 1, modifiers: .hyper)  // S
+                settings.shortcuts.scroll = .chord(keyCode: 38, modifiers: .hyper)  // J
+            }
+        }
+        tour.openSettings = { [weak self] in self?.showSettings() }
+        tour.finish = { [weak self] in self?.tourWindow?.close() }
+
+        if tourWindow == nil {
+            let window = NSWindow(
+                contentViewController: NSHostingController(
+                    rootView: OnboardingView(model: tour, permission: permission)))
+            window.title = "Welcome to Salad"
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            tourWindow = window
+        }
+        tourWindow?.center()
+        tourWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
 
@@ -298,6 +342,13 @@ extension AppDelegate: NSWindowDelegate {
         if window === onboardingWindow {
             // Stop polling once the user is done with onboarding; activation re-checks anyway.
             permission.stopMonitoring()
+        }
+        if window === tourWindow {
+            // Closing the tour counts as seeing it; it can be reopened from Settings.
+            UserDefaults.standard.set(true, forKey: Self.tourCompletedKey)
+            modes?.allowsOwnWindows = false
+            permission.stopMonitoring()
+            if !permission.isGranted { showOnboarding() }
         }
         if window === settingsWindow {
             recorder.stop()

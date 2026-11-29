@@ -16,8 +16,17 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var scrolling = Scrolling()
     public var sounds = Sounds()
     public var apps = Apps()
+    public var stats = Stats()
 
     public init() {}
+
+    public struct Stats: Codable, Equatable, Sendable {
+        /// Off until the user turns it on (PLAN.md F22).
+        public var enabled = false
+        /// Seconds a mouse trip takes, for the "time saved" estimate.
+        public var secondsPerClick = 1.5
+        public init() {}
+    }
 
     public struct Shortcuts: Codable, Equatable, Sendable {
         /// Only label mode is bound out of the box; the others are opt-in, so Salad never
@@ -45,6 +54,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         /// Match keys by their US QWERTY position instead of the letter the layout types.
         public var matchPhysicalKeys = false
         public var position = LabelPosition.topLeft
+        /// Clicked elements keep their label next time (PLAN.md F14).
+        public var stableLabels = true
         public init() {}
     }
 
@@ -73,8 +84,18 @@ public struct AppSettings: Codable, Equatable, Sendable {
         public init() {}
     }
 
+    /// When labels come back by themselves after a click (PLAN.md F6).
+    public enum ClickChain: String, Codable, Sendable, CaseIterable {
+        case off
+        /// Only when the click opened a menu: keep clicking through menus and submenus.
+        case menus
+        /// After every click, until Esc or a text field.
+        case always
+    }
+
     public struct Clicking: Codable, Equatable, Sendable {
         public var webDetection = DetectionMode.fast
+        public var clickChain = ClickChain.menus
         /// Put the pointer back after a synthetic click.
         public var restoreCursor = true
         public init() {}
@@ -132,6 +153,16 @@ extension AppSettings {
         scrolling = c.value(.scrolling, or: d.scrolling)
         sounds = c.value(.sounds, or: d.sounds)
         apps = c.value(.apps, or: d.apps)
+        stats = c.value(.stats, or: d.stats)
+    }
+}
+
+extension AppSettings.Stats {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = Self()
+        enabled = c.value(.enabled, or: d.enabled)
+        secondsPerClick = c.value(.secondsPerClick, or: d.secondsPerClick)
     }
 }
 
@@ -174,6 +205,7 @@ extension AppSettings.Labels {
         alphabet = c.value(.alphabet, or: d.alphabet)
         matchPhysicalKeys = c.value(.matchPhysicalKeys, or: d.matchPhysicalKeys)
         position = c.value(.position, or: d.position)
+        stableLabels = c.value(.stableLabels, or: d.stableLabels)
     }
 }
 
@@ -193,6 +225,7 @@ extension AppSettings.Clicking {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = Self()
         webDetection = c.value(.webDetection, or: d.webDetection)
+        clickChain = c.value(.clickChain, or: d.clickChain)
         restoreCursor = c.value(.restoreCursor, or: d.restoreCursor)
     }
 }

@@ -35,12 +35,19 @@ final class ModeController {
     private enum State {
         case idle
         /// Discovery is running. Keys typed meanwhile are buffered and replayed.
-        case discovering(Kind, task: Task<Void, Never>, pending: [KeyInput])
+        case discovering(DiscoverySession)
         case labels(LabelSession)
         case search(SearchSession)
         case scroll(ScrollSession)
         case palette(PaletteSession)
         case grid(GridSession)
+    }
+
+    private struct DiscoverySession {
+        let id: UInt64
+        let kind: Kind
+        let task: Task<Void, Never>
+        var pending: [KeyInput] = []
     }
 
     private struct GridSession {
@@ -70,7 +77,9 @@ final class ModeController {
     }
 
     private struct LabelSession {
+        let id: UInt64
         let pid: pid_t
+        let windowID: CGWindowID?
         let elements: [UIElementSnapshot]
         var matcher: LabelMatcher
         /// The app of each element, when labels span several apps' windows.
@@ -82,7 +91,9 @@ final class ModeController {
     }
 
     private struct SearchSession {
+        let id: UInt64
         let pid: pid_t
+        let windowID: CGWindowID?
         let elements: [UIElementSnapshot]
         let index: SearchIndex
         let windowFrame: CGRect?
@@ -143,11 +154,13 @@ final class ModeController {
     private lazy var inspector = FloatingPanel(rootView: InspectorView(model: inspectorModel))
 
     private var state = State.idle
+    /// Monotonic identifier tying each async discovery (and its buffered keys / vision pass) to one session.
+    private var nextDiscoveryID: UInt64 = 0
     private var activationObserver: NSObjectProtocol?
     /// A drag waiting for its drop target: where it started, in which app.
     private var pendingDrag: (from: CGPoint, pid: pid_t)?
     /// The last action, for `.` (repeat) in label mode.
-    private var lastAction: (action: ClickAction, target: UIElementSnapshot, pid: pid_t)?
+    private var lastAction: (action: ClickAction, target: UIElementSnapshot, pid: pid_t, windowID: CGWindowID?)?
     /// After a mouse click, Return within the double-click interval sends the second click.
     private var pendingDouble: (target: UIElementSnapshot, pid: pid_t, deadline: ContinuousClock.Instant)?
 
@@ -201,7 +214,7 @@ final class ModeController {
         switch state {
         case .idle:
             start(kind)
-        case .discovering(let running, _, _) where running == kind:
+        case .discovering(let session) where session.kind == kind:
             dismiss(reason: "toggled off")
         case .labels where kind == .labels, .search where kind == .search, .scroll where kind == .scroll,
             .palette where kind == .palette, .grid where kind == .grid:
@@ -310,30 +323,50 @@ final class ModeController {
         let detection = override?.webDetection ?? profile?.quirk.detection ?? settings.clicking.webDetection
         preferMouse = override?.preferMouseClicks ?? profile?.prefersMouseClicks ?? false
 
+        let id = makeDiscoveryID()
         let task: Task<Void, Never>
         if kind == .scroll {
             let cursor = CGEvent(source: nil)?.location ?? .zero
             task = Task { [scrollFinder] in
-                if warmUp > .zero { try? await Task.sleep(for: warmUp) }
+                if warmUp > .zero {
+                    do { try await Task.sleep(for: warmUp) } catch { return }
+                }
+                guard !Task.isCancelled else { return }
                 let result = await scrollFinder.find(pid: pid, visibleArea: visibleArea, cursor: cursor)
-                self.presentScroll(result, appName: appName, started: started)
+                guard !Task.isCancelled else { return }
+                self.presentScroll(result, id: id, appName: appName, started: started)
             }
         } else {
             task = Task { [discovery] in
-                if warmUp > .zero { try? await Task.sleep(for: warmUp) }
+                if warmUp > .zero {
+                    do { try await Task.sleep(for: warmUp) } catch { return }
+                }
+                guard !Task.isCancelled else { return }
                 let result = await discovery.discover(
                     pid: pid, visibleArea: visibleArea, collectText: kind == .search, webDetection: detection)
-                self.present(result, kind: kind, appName: appName, started: started, chained: chained)
+                guard !Task.isCancelled else { return }
+                self.present(result, id: id, kind: kind, appName: appName, started: started, chained: chained)
             }
         }
-        state = .discovering(kind, task: task, pending: [])
+        beginDiscovery(kind, id: id, task: task)
+    }
+
+    private func makeDiscoveryID() -> UInt64 {
+        nextDiscoveryID &+= 1
+        return nextDiscoveryID
+    }
+
+    private func beginDiscovery(_ kind: Kind, id: UInt64, task: Task<Void, Never>) {
+        if case .discovering(let existing) = state { existing.task.cancel() }
+        state = .discovering(DiscoverySession(id: id, kind: kind, task: task))
     }
 
     private func present(
-        _ result: ElementDiscovery.Result, kind: Kind, appName: String, started: ContinuousClock.Instant,
+        _ result: ElementDiscovery.Result, id: UInt64, kind: Kind, appName: String, started: ContinuousClock.Instant,
         chained: Bool = false
     ) {
-        guard case .discovering(kind, _, let pending) = state else { return }  // dismissed meanwhile
+        guard case .discovering(let discovery) = state, discovery.id == id, discovery.kind == kind else { return }
+        let pending = discovery.pending
 
         let wantsVision = !chained && kind != .scroll && visionWanted(for: result)
         guard !result.elements.isEmpty || wantsVision else {
@@ -350,11 +383,13 @@ final class ModeController {
             // With no accessible controls, the session starts empty and vision fills it in.
             overlay.show(zip(labels, result.elements).map { OverlayController.Item(label: $0, axFrame: $1.frame) })
             state = .labels(
-                LabelSession(pid: result.pid, elements: result.elements, matcher: LabelMatcher(labels: labels)))
+                LabelSession(
+                    id: id, pid: result.pid, windowID: result.windowID, elements: result.elements,
+                    matcher: LabelMatcher(labels: labels)))
         case .search:
             var session = SearchSession(
-                pid: result.pid, elements: result.elements, index: Self.searchIndex(for: result.elements),
-                windowFrame: result.windowFrame)
+                id: id, pid: result.pid, windowID: result.windowID, elements: result.elements,
+                index: Self.searchIndex(for: result.elements), windowFrame: result.windowFrame)
             recompute(&session)
             showPill(for: session)
             state = .search(session)
@@ -370,7 +405,7 @@ final class ModeController {
         )
         for key in pending { handle(key) }
         if wantsVision, let windowID = result.windowID {
-            startVision(windowID: windowID, pid: result.pid, axFrames: result.elements.map(\.frame))
+            startVision(windowID: windowID, pid: result.pid, sessionID: id, axFrames: result.elements.map(\.frame))
         }
     }
 
@@ -387,7 +422,7 @@ final class ModeController {
 
     /// Runs vision and adds what it finds to the running session (PLAN.md §4.11: accessibility
     /// labels show first, vision labels stream in when ready).
-    private func startVision(windowID: CGWindowID, pid: pid_t, axFrames: [CGRect]) {
+    private func startVision(windowID: CGWindowID, pid: pid_t, sessionID: UInt64, axFrames: [CGRect]) {
         Task { [vision] in
             let outcome: Swift.Result<VisionEngine.Result, Error>
             do {
@@ -395,16 +430,16 @@ final class ModeController {
             } catch {
                 outcome = .failure(error)
             }
-            self.addVision(outcome, pid: pid)
+            self.addVision(outcome, pid: pid, sessionID: sessionID)
         }
     }
 
-    private func addVision(_ outcome: Swift.Result<VisionEngine.Result, Error>, pid: pid_t) {
+    private func addVision(_ outcome: Swift.Result<VisionEngine.Result, Error>, pid: pid_t, sessionID: UInt64) {
         guard case .success(let found) = outcome else {
             if case .failure(let error) = outcome {
                 Log.modes.error("Vision failed: \(String(describing: error), privacy: .public)")
             }
-            if case .labels(let session) = state, session.elements.isEmpty { dismissEmpty() }
+            if case .labels(let session) = state, session.id == sessionID, session.elements.isEmpty { dismissEmpty() }
             return
         }
         Log.modes.info(
@@ -418,7 +453,7 @@ final class ModeController {
         }
 
         switch state {
-        case .labels(var session) where session.pid == pid:
+        case .labels(var session) where session.id == sessionID && session.pid == pid:
             guard !added.isEmpty else {
                 if session.elements.isEmpty { dismissEmpty() }
                 return
@@ -438,16 +473,19 @@ final class ModeController {
             } else {
                 return  // user is mid-label; don't shift existing labels under their fingers
             }
-            session = LabelSession(pid: pid, elements: elements, matcher: LabelMatcher(labels: labels))
+            session = LabelSession(
+                id: sessionID, pid: pid, windowID: session.windowID, elements: elements,
+                matcher: LabelMatcher(labels: labels))
             for character in typed { _ = session.matcher.type(character) }
             overlay.show(zip(labels, session.elements).map { OverlayController.Item(label: $0, axFrame: $1.frame) })
             overlay.update(typed: session.matcher.typed)
             state = .labels(session)
-        case .search(var session) where session.pid == pid:
+        case .search(var session) where session.id == sessionID && session.pid == pid:
             guard !added.isEmpty else { return }
             let elements = session.elements + added
             var updated = SearchSession(
-                pid: pid, elements: elements, index: Self.searchIndex(for: elements), windowFrame: session.windowFrame)
+                id: sessionID, pid: pid, windowID: session.windowID, elements: elements,
+                index: Self.searchIndex(for: elements), windowFrame: session.windowFrame)
             updated.query = session.query
             updated.inspecting = session.inspecting
             session = updated
@@ -463,8 +501,11 @@ final class ModeController {
         dismiss(reason: "nothing to label")
     }
 
-    private func presentScroll(_ result: ScrollAreaFinder.Result, appName: String, started: ContinuousClock.Instant) {
-        guard case .discovering(.scroll, _, let pending) = state else { return }
+    private func presentScroll(
+        _ result: ScrollAreaFinder.Result, id: UInt64, appName: String, started: ContinuousClock.Instant
+    ) {
+        guard case .discovering(let discovery) = state, discovery.id == id, discovery.kind == .scroll else { return }
+        let pending = discovery.pending
         guard !result.areas.isEmpty else {
             Log.modes.notice("Nothing to scroll in \(appName, privacy: .public)")
             feedback.warning()
@@ -492,10 +533,10 @@ final class ModeController {
         switch state {
         case .idle:
             handleArmed(key)
-        case .discovering(let kind, let task, var pending):
+        case .discovering(var session):
             if key.keyCode == KeyCode.escape { return dismiss(reason: "escape") }
-            pending.append(key)
-            state = .discovering(kind, task: task, pending: pending)
+            session.pending.append(key)
+            state = .discovering(session)
         case .labels(var session):
             if key.isDown { processLabels(key, in: &session) }
         case .search(var session):
@@ -613,7 +654,7 @@ final class ModeController {
                 remember(only, in: session)
                 act(
                     ClickAction.forConfirm(modifiers: key.modifiers), on: session.elements[only],
-                    pid: session.pid(of: only))
+                    pid: session.pid(of: only), windowID: session.windowID)
             }
             return
         default:
@@ -629,10 +670,15 @@ final class ModeController {
             return activatePalette(for: pid)
         }
 
-        // `.` repeats the last action on the same control.
+        // `.` repeats the last action on the same control in the current window.
         if character == ".", key.modifiers.isEmpty {
-            guard let last = lastAction, last.pid == session.pid else { return feedback.warning() }
-            return act(last.action, on: last.target, pid: last.pid)
+            guard let last = lastAction,
+                let resolved = UIElementSnapshot.resolveRepeat(
+                    previous: last.target, previousPID: last.pid, previousWindowID: last.windowID,
+                    in: session.elements, elementPIDs: session.elementPIDs,
+                    sessionPID: session.pid, sessionWindowID: session.windowID)
+            else { return feedback.warning() }
+            return act(last.action, on: resolved.snapshot, pid: resolved.pid, windowID: session.windowID)
         }
 
         // `/` switches to search, with text collected for this app.
@@ -649,7 +695,7 @@ final class ModeController {
             remember(index, in: session)
             act(
                 ClickAction.forConfirm(modifiers: key.modifiers), on: session.elements[index],
-                pid: session.pid(of: index))
+                pid: session.pid(of: index), windowID: session.windowID)
         case .narrowed:
             state = .labels(session)
             overlay.update(typed: session.matcher.typed)
@@ -665,7 +711,8 @@ final class ModeController {
         switch key.keyCode {
         case KeyCode.returnKey, KeyCode.keypadEnter:
             guard let target = session.focused else { return feedback.warning() }
-            return act(ClickAction.forConfirm(modifiers: modifiers), on: target, pid: session.pid)
+            return act(
+                ClickAction.forConfirm(modifiers: modifiers), on: target, pid: session.pid, windowID: session.windowID)
         case KeyCode.tab:
             return moveFocus(modifiers.contains(.maskShift) ? -1 : 1, in: &session)
         case KeyCode.downArrow:
@@ -805,16 +852,20 @@ final class ModeController {
         keyTap.isCapturing = true
         let ignored = Set(
             NSWorkspace.shared.runningApplications.filter { isIgnored($0) }.map(\.processIdentifier))
-        let windows = AllWindows.visibleWindows(excluding: ignored)
+        let windows = AllWindows.visibleWindows(ignoring: ignored)
         let started = ContinuousClock.now
 
+        let id = makeDiscoveryID()
         let task = Task { [discovery] in
+            guard !Task.isCancelled else { return }
             // One task per app: apps answer in parallel, each on its own queue.
-            let byApp = Dictionary(grouping: windows, by: \.pid)
+            // Ignored apps stay in `windows` for occlusion checks, but are skipped here.
+            let byApp = Dictionary(grouping: AllWindows.discoverable(windows), by: \.pid)
             var found: [(element: UIElementSnapshot, pid: pid_t, order: Int)] = []
             await withTaskGroup(of: [(UIElementSnapshot, pid_t, Int)].self) { group in
                 for (pid, appWindows) in byApp {
                     group.addTask {
+                        guard !Task.isCancelled else { return [] }
                         let lists = await discovery.discover(
                             pid: pid, windowFrames: appWindows.map(\.frame), visibleArea: visibleArea)
                         return zip(appWindows, lists).flatMap { window, elements in
@@ -824,16 +875,19 @@ final class ModeController {
                 }
                 for await batch in group { found += batch.map { ($0.0, $0.1, $0.2) } }
             }
+            guard !Task.isCancelled else { return }
             let visible = found.filter { !AllWindows.isCovered($0.element.frame.center, order: $0.order, in: windows) }
-            self.presentAllWindows(visible.map { ($0.element, $0.pid) }, front: front, started: started)
+            self.presentAllWindows(visible.map { ($0.element, $0.pid) }, id: id, front: front, started: started)
         }
-        state = .discovering(.labels, task: task, pending: [])
+        beginDiscovery(.labels, id: id, task: task)
     }
 
     private func presentAllWindows(
-        _ found: [(element: UIElementSnapshot, pid: pid_t)], front: pid_t, started: ContinuousClock.Instant
+        _ found: [(element: UIElementSnapshot, pid: pid_t)], id: UInt64, front: pid_t,
+        started: ContinuousClock.Instant
     ) {
-        guard case .discovering(.labels, _, let pending) = state else { return }
+        guard case .discovering(let discovery) = state, discovery.id == id, discovery.kind == .labels else { return }
+        let pending = discovery.pending
         guard !found.isEmpty else { return dismissEmpty() }
         let ordered = found.sorted { a, b in
             let bandA = Int(a.element.frame.minY / 8)
@@ -845,7 +899,8 @@ final class ModeController {
         overlay.show(zip(labels, elements).map { OverlayController.Item(label: $0, axFrame: $1.frame) })
         state = .labels(
             LabelSession(
-                pid: front, elements: elements, matcher: LabelMatcher(labels: labels), elementPIDs: ordered.map(\.pid)))
+                id: id, pid: front, windowID: nil, elements: elements, matcher: LabelMatcher(labels: labels),
+                elementPIDs: ordered.map(\.pid)))
         stats.record(.labels)
         Log.modes.info(
             "All windows: \(elements.count, privacy: .public) elements in \(Set(ordered.map(\.pid)).count, privacy: .public) apps, \(Self.ms(ContinuousClock.now - started), privacy: .public) ms"
@@ -954,7 +1009,7 @@ final class ModeController {
             dismiss(reason: "menu command")
             Log.modes.info("Menu command: \(command.path.joined(separator: " > "), privacy: .private)")
             let element = command.element
-            pool.perform(pid: pid) { element.perform("AXPress") }
+            pool.perform(pid: pid, selectingMenuItem: true) { element.perform("AXPress") }
             feedback.click()
             stats.recordClick(bundleID: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier)
             return
@@ -1069,15 +1124,21 @@ final class ModeController {
         let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
             .map(\.processIdentifier)
 
+        let id = makeDiscoveryID()
         let task = Task { [missionControl] in
+            guard !Task.isCancelled else { return }
             let result = await missionControl.discover(appPIDs: apps)
-            self.presentMissionControl(result, started: started)
+            guard !Task.isCancelled else { return }
+            self.presentMissionControl(result, id: id, started: started)
         }
-        state = .discovering(.labels, task: task, pending: [])
+        beginDiscovery(.labels, id: id, task: task)
     }
 
-    private func presentMissionControl(_ result: MissionControlDiscovery.Result?, started: ContinuousClock.Instant) {
-        guard case .discovering(.labels, _, let pending) = state else { return }
+    private func presentMissionControl(
+        _ result: MissionControlDiscovery.Result?, id: UInt64, started: ContinuousClock.Instant
+    ) {
+        guard case .discovering(let discovery) = state, discovery.id == id, discovery.kind == .labels else { return }
+        let pending = discovery.pending
         guard let result, !result.elements.isEmpty else {
             // The watcher was wrong, or Mission Control closed meanwhile: label the app instead.
             dismiss(reason: "Mission Control not open")
@@ -1094,7 +1155,9 @@ final class ModeController {
         }
         overlay.show(items)
         state = .labels(
-            LabelSession(pid: result.dockPID, elements: result.elements, matcher: LabelMatcher(labels: labels)))
+            LabelSession(
+                id: id, pid: result.dockPID, windowID: nil, elements: result.elements,
+                matcher: LabelMatcher(labels: labels)))
         stats.record(.labels)
         Log.modes.info(
             "Mission Control: \(result.elements.count, privacy: .public) thumbnails in \(Self.ms(result.duration), privacy: .public) ms, total \(Self.ms(ContinuousClock.now - started), privacy: .public) ms"
@@ -1154,7 +1217,7 @@ final class ModeController {
 
     // MARK: Acting
 
-    private func act(_ action: ClickAction, on target: UIElementSnapshot, pid: pid_t) {
+    private func act(_ action: ClickAction, on target: UIElementSnapshot, pid: pid_t, windowID: CGWindowID?) {
         // A drag in progress: whatever was picked is where it drops.
         if let drag = pendingDrag {
             pendingDrag = nil
@@ -1173,7 +1236,7 @@ final class ModeController {
             startDiscovery(.labels, pid: pid, appName: app?.localizedName ?? "app", chained: true)
             return
         }
-        lastAction = (action, target, pid)
+        lastAction = (action, target, pid, windowID)
         dismiss(reason: action.rawValue)
         Log.modes.info("\(action.rawValue, privacy: .public): \(target.role, privacy: .public)")
         let method = clicker.perform(action, on: target, pid: pid, preferMouse: preferMouse)
@@ -1229,7 +1292,7 @@ final class ModeController {
     }
 
     func dismiss(reason: String) {
-        if case .discovering(_, let task, _) = state { task.cancel() }
+        if case .discovering(let session) = state { session.task.cancel() }
         guard !isIdle else { return }
         overlay.hide()
         pill.hide()

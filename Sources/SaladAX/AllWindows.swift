@@ -12,11 +12,23 @@ public enum AllWindows {
         public let frame: CGRect
         /// 0 is the frontmost.
         public let order: Int
+        /// Ignored apps stay in the window list so they still occlude windows behind them,
+        /// and are skipped only when discovering controls.
+        public let isIgnored: Bool
+
+        public init(pid: pid_t, frame: CGRect, order: Int, isIgnored: Bool = false) {
+            self.pid = pid
+            self.frame = frame
+            self.order = order
+            self.isIgnored = isIgnored
+        }
     }
 
     /// Normal app windows on screen, front to back (PLAN.md §4.3, "Occlusion filtering"):
     /// Salad's own windows, invisible ones, tiny ones and system layers are left out.
-    public static func visibleWindows(excluding excluded: Set<pid_t>) -> [Window] {
+    /// Windows belonging to `ignored` apps are kept (marked `isIgnored`) so they still occlude
+    /// windows behind them.
+    public static func visibleWindows(ignoring ignored: Set<pid_t> = []) -> [Window] {
         guard
             let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
                 as? [[String: Any]]
@@ -26,14 +38,18 @@ public enum AllWindows {
         for info in list {
             guard (info[kCGWindowLayer as String] as? Int) == 0,
                 let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid != own,
-                !excluded.contains(pid),
                 ((info[kCGWindowAlpha as String] as? Double) ?? 1) > 0.05,
                 let bounds = info[kCGWindowBounds as String] as? NSDictionary,
                 let frame = CGRect(dictionaryRepresentation: bounds), frame.width >= 60, frame.height >= 40
             else { continue }
-            windows.append(Window(pid: pid, frame: frame, order: windows.count))
+            windows.append(Window(pid: pid, frame: frame, order: windows.count, isIgnored: ignored.contains(pid)))
         }
         return windows
+    }
+
+    /// Windows whose controls should be discovered (excludes ignored apps while preserving z-order).
+    public static func discoverable(_ windows: [Window]) -> [Window] {
+        windows.filter { !$0.isIgnored }
     }
 
     /// Whether `point` is hidden by a window in front of the one at `order`.

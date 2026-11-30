@@ -112,4 +112,106 @@ struct AllWindowsTests {
         #expect(!AllWindows.isCovered(CGPoint(x: 100, y: 100), order: 1, in: windows))
         #expect(!AllWindows.isCovered(CGPoint(x: 400, y: 100), order: 0, in: windows))
     }
+
+    @Test("ignored windows still occlude windows behind them but are skipped for discovery")
+    func ignoredWindowsStillOcclude() {
+        let active = AllWindows.Window(pid: 1, frame: CGRect(x: 0, y: 0, width: 200, height: 200), order: 0)
+        let ignored = AllWindows.Window(
+            pid: 2, frame: CGRect(x: 200, y: 0, width: 400, height: 400), order: 1, isIgnored: true)
+        let hidden = AllWindows.Window(pid: 3, frame: CGRect(x: 250, y: 50, width: 300, height: 300), order: 2)
+        let windows = [active, ignored, hidden]
+
+        #expect(AllWindows.discoverable(windows).map(\.pid) == [1, 3])
+        #expect(AllWindows.isCovered(CGPoint(x: 300, y: 100), order: 2, in: windows))
+    }
+}
+
+@Suite("RepeatTarget")
+struct RepeatTargetTests {
+    let elemA = AXElement.application(pid: 10)
+    let elemB = AXElement.application(pid: 20)
+
+    @Test("exact element match returns the fresh frame from the current window")
+    func exactMatchUsesFreshFrame() {
+        let previous = UIElementSnapshot(
+            element: elemA, role: "AXRow", subrole: nil, frame: CGRect(x: 10, y: 10, width: 100, height: 20),
+            canPress: false, depth: 2)
+        let moved = UIElementSnapshot(
+            element: elemA, role: "AXRow", subrole: nil, frame: CGRect(x: 10, y: 80, width: 100, height: 20),
+            canPress: false, depth: 2)
+
+        let resolved = UIElementSnapshot.resolveRepeat(
+            previous: previous, previousPID: 10, previousWindowID: 100,
+            in: [moved], elementPIDs: nil, sessionPID: 10, sessionWindowID: 100)
+        #expect(resolved?.snapshot.frame == moved.frame)
+        #expect(resolved?.pid == 10)
+    }
+
+    @Test("switching documents in the same app rejects repeat")
+    func differentWindowRejected() {
+        let previous = UIElementSnapshot(
+            element: elemA, role: "AXButton", subrole: nil, text: ElementText(title: "Save"),
+            frame: CGRect(x: 10, y: 10, width: 80, height: 24), canPress: true, depth: 1,
+            signature: "Window>Button#@Save")
+        let otherDocButton = UIElementSnapshot(
+            element: elemA, role: "AXButton", subrole: nil, text: ElementText(title: "Save"),
+            frame: CGRect(x: 10, y: 10, width: 80, height: 24), canPress: true, depth: 1,
+            signature: "Window>Button#@Save")
+
+        let resolved = UIElementSnapshot.resolveRepeat(
+            previous: previous, previousPID: 10, previousWindowID: 100,
+            in: [otherDocButton], elementPIDs: nil, sessionPID: 10, sessionWindowID: 200)
+        #expect(resolved == nil)
+    }
+
+    @Test("rebuilt control matches only by unique named signature in the same window")
+    func signatureFallbackRequiresUniqueNamedMatch() {
+        let previous = UIElementSnapshot(
+            element: elemA, role: "AXButton", subrole: nil, text: ElementText(title: "Next"),
+            frame: CGRect(x: 10, y: 10, width: 80, height: 24), canPress: true, depth: 1,
+            signature: "Window>Button#@Next")
+        let rebuilt = UIElementSnapshot(
+            element: elemB, role: "AXButton", subrole: nil, text: ElementText(title: "Next"),
+            frame: CGRect(x: 20, y: 30, width: 80, height: 24), canPress: true, depth: 1,
+            signature: "Window>Button#@Next")
+
+        // Unique named control in the same window resolves to the rebuilt snapshot.
+        let unique = UIElementSnapshot.resolveRepeat(
+            previous: previous, previousPID: 10, previousWindowID: 100,
+            in: [rebuilt], elementPIDs: nil, sessionPID: 10, sessionWindowID: 100)
+        #expect(unique?.snapshot.frame == rebuilt.frame)
+
+        // Duplicate signature is ambiguous and rejected.
+        let ambiguous = UIElementSnapshot.resolveRepeat(
+            previous: previous, previousPID: 10, previousWindowID: 100,
+            in: [rebuilt, rebuilt], elementPIDs: nil, sessionPID: 10, sessionWindowID: 100)
+        #expect(ambiguous == nil)
+
+        // Unnamed controls (e.g. generic rows) must not match a different element by signature.
+        let unnamedPrev = UIElementSnapshot(
+            element: elemA, role: "AXRow", subrole: nil, frame: CGRect(x: 0, y: 0, width: 100, height: 20),
+            canPress: false, depth: 2, signature: "Table>Row#@")
+        let unnamedOther = UIElementSnapshot(
+            element: elemB, role: "AXRow", subrole: nil, frame: CGRect(x: 0, y: 40, width: 100, height: 20),
+            canPress: false, depth: 2, signature: "Table>Row#@")
+        let rejected = UIElementSnapshot.resolveRepeat(
+            previous: unnamedPrev, previousPID: 10, previousWindowID: 100,
+            in: [unnamedOther], elementPIDs: nil, sessionPID: 10, sessionWindowID: 100)
+        #expect(rejected == nil)
+    }
+
+    @Test("vision elements are never repeated via shared placeholder AXElement")
+    func visionRejected() {
+        let visionA = UIElementSnapshot(
+            element: elemA, role: "SaladVision", subrole: "control", frame: CGRect(x: 10, y: 10, width: 40, height: 20),
+            canPress: false, depth: 0)
+        let visionB = UIElementSnapshot(
+            element: elemA, role: "SaladVision", subrole: "control", frame: CGRect(x: 90, y: 90, width: 40, height: 20),
+            canPress: false, depth: 0)
+
+        let resolved = UIElementSnapshot.resolveRepeat(
+            previous: visionA, previousPID: 10, previousWindowID: 100,
+            in: [visionB], elementPIDs: nil, sessionPID: 10, sessionWindowID: 100)
+        #expect(resolved == nil)
+    }
 }

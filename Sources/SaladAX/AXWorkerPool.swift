@@ -30,8 +30,18 @@ public final class AXWorkerPool: Sendable {
         }
     }
 
-    /// Fires `work` on the app's action queue without waiting for it.
-    public func perform(pid: pid_t, _ work: @escaping @Sendable () -> Void) {
+    /// A menu item can close a menu (or open a submenu) while an earlier press is still waiting.
+    /// Dispatch each selection independently so nested menus can finish their opening presses.
+    public func perform(pid: pid_t, selectingMenuItem: Bool = false, _ work: @escaping @Sendable () -> Void) {
+        if selectingMenuItem {
+            if pid == Self.ownPID {
+                // AppKit can run this in its nested menu tracking loop on the main thread.
+                RunLoop.main.perform(inModes: [.common], block: work)
+            } else {
+                DispatchQueue.global(qos: .userInteractive).async(execute: work)
+            }
+            return
+        }
         Self.queue(for: pid, in: actionQueues, kind: "action").async(execute: work)
     }
 

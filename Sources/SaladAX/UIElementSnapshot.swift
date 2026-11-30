@@ -72,6 +72,47 @@ public struct UIElementSnapshot: Sendable {
         self.depth = depth
         self.signature = signature
     }
+
+    /// Resolves a previously acted-on control against the current discovery results so `.`
+    /// (repeat) always uses a live control and current frame rather than stale coordinates.
+    public static func resolveRepeat(
+        previous: UIElementSnapshot,
+        previousPID: pid_t,
+        previousWindowID: CGWindowID?,
+        in elements: [UIElementSnapshot],
+        elementPIDs: [pid_t]?,
+        sessionPID: pid_t,
+        sessionWindowID: CGWindowID?
+    ) -> (snapshot: UIElementSnapshot, pid: pid_t)? {
+        guard previous.role != "SaladVision" else { return nil }
+        let singleWindow = elementPIDs == nil
+        if singleWindow {
+            guard previousPID == sessionPID else { return nil }
+            if let previousWindowID, let sessionWindowID, previousWindowID != sessionWindowID { return nil }
+        }
+
+        let candidates: [(snapshot: UIElementSnapshot, pid: pid_t)] = elements.indices.compactMap { index in
+            let pid = elementPIDs?[index] ?? sessionPID
+            guard pid == previousPID else { return nil }
+            let element = elements[index]
+            guard element.role != "SaladVision" else { return nil }
+            return (element, pid)
+        }
+
+        if let exact = candidates.first(where: {
+            $0.snapshot.element == previous.element && $0.snapshot.role == previous.role
+        }) {
+            return exact
+        }
+
+        let hasExplicitIdentity = previous.text.identifier != nil || previous.title != nil
+        guard singleWindow, let previousWindowID, previousWindowID == sessionWindowID,
+            !previous.signature.isEmpty, hasExplicitIdentity
+        else { return nil }
+
+        let signatureMatches = candidates.filter { $0.snapshot.signature == previous.signature }
+        return signatureMatches.count == 1 ? signatureMatches[0] : nil
+    }
 }
 
 /// Which elements get a label, and how the walker treats each role (PLAN.md §4.3).

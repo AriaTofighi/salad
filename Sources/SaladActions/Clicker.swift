@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
@@ -69,9 +70,25 @@ public final class Clicker: Sendable {
         }
     }
 
+    /// Maximum time after requesting a click during which a mouse fallback is still safe.
+    static let fallbackTimeLimit: Duration = .milliseconds(500)
+
+    /// On-screen window metadata used to verify what actually sits under a fallback click point.
+    struct ScreenWindow: Equatable, Sendable {
+        let pid: pid_t
+        let windowID: CGWindowID
+        let frame: CGRect
+        let layer: Int
+    }
+
+    private struct ValidatedTarget: Sendable {
+        let windowID: CGWindowID?
+    }
+
     /// A left click. `AXPress` is tried first where it fits (no cursor movement). It's fired on
     /// the app's action queue and never awaited, because a press that opens a menu can block
-    /// until the menu closes. If the press fails, Salad falls back to a synthetic mouse click.
+    /// until the menu closes. If the press fails unambiguously and quickly (e.g. `.actionUnsupported`),
+    /// Salad revalidates the target and falls back to a synthetic mouse click.
     private func click(_ target: UIElementSnapshot, pid: pid_t, preferMouse: Bool) -> Method {
         let point = target.frame.center
         let restore = restoresCursor
@@ -79,13 +96,45 @@ public final class Clicker: Sendable {
 
         if target.canPress, !preferMouse {
             let element = target.element
-            pool.perform(pid: pid) {
+            let startedAt = ContinuousClock.now
+            pool.perform(pid: pid, selectingMenuItem: role == "AXMenuItem") {
                 let status = element.perform("AXPress")
                 guard status != .success else { return }
-                Log.actions.info(
-                    "AXPress failed (\(status.rawValue, privacy: .public)) on \(role, privacy: .public); clicking instead"
-                )
+                let elapsed = ContinuousClock.now - startedAt
+                guard Self.shouldFallback(after: status, elapsed: elapsed) else {
+                    Log.actions.info(
+                        "AXPress returned \(status.rawValue, privacy: .public) on \(role, privacy: .public); skipping mouse fallback"
+                    )
+                    return
+                }
+                guard let validated = Self.revalidateTarget(element, at: point) else {
+                    Log.actions.info(
+                        "AXPress failed (\(status.rawValue, privacy: .public)) on \(role, privacy: .public), but target moved or vanished; skipping mouse fallback"
+                    )
+                    return
+                }
                 DispatchQueue.main.async {
+                    guard ContinuousClock.now - startedAt <= Self.fallbackTimeLimit else {
+                        Log.actions.info(
+                            "AXPress fallback timed out before posting mouse click on \(role, privacy: .public)"
+                        )
+                        return
+                    }
+                    let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                    let windows = Self.onScreenWindows()
+                    guard
+                        Self.isPointOwnedByTarget(
+                            point, pid: pid, windowID: validated.windowID, role: role, frontmostPID: frontmostPID,
+                            windows: windows, ownPID: ProcessInfo.processInfo.processIdentifier)
+                    else {
+                        Log.actions.info(
+                            "AXPress failed (\(status.rawValue, privacy: .public)) on \(role, privacy: .public), but target is no longer at click point; skipping mouse fallback"
+                        )
+                        return
+                    }
+                    Log.actions.info(
+                        "AXPress failed (\(status.rawValue, privacy: .public)) on \(role, privacy: .public); clicking instead"
+                    )
                     Self.mouse(at: point, button: .left, clickState: 1, flags: [], restore: restore)
                 }
             }
@@ -100,6 +149,82 @@ public final class Clicker: Sendable {
         }
         Self.mouse(at: point, button: .left, clickState: 1, flags: [], restore: restore)
         return .mouse
+    }
+
+    /// Only retry with a synthetic mouse click on errors that unambiguously mean `AXPress` never
+    /// ran (and didn't wait behind a blocked action). Ambiguous errors like `.cannotComplete`
+    /// (returned when a menu or modal dialog blocks past the AX timeout) or `.invalidUIElement`
+    /// must not trigger a delayed coordinate click.
+    static func shouldFallback(after status: AXError, elapsed: Duration) -> Bool {
+        guard elapsed <= fallbackTimeLimit else { return false }
+        switch status {
+        case .actionUnsupported, .notImplemented:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Revalidates that the target still occupies `point` and isn't disabled.
+    static func isLiveTargetValid(frame: CGRect?, enabled: Bool?, point: CGPoint) -> Bool {
+        guard enabled ?? true, let frame, !frame.isEmpty else { return false }
+        return frame.contains(point)
+    }
+
+    /// Checks that `point` still belongs to the expected app (and window, when known) and isn't
+    /// covered by another window, dialog, or app.
+    static func isPointOwnedByTarget(
+        _ point: CGPoint,
+        pid: pid_t,
+        windowID: CGWindowID?,
+        role: String,
+        frontmostPID: pid_t?,
+        windows: [ScreenWindow],
+        ownPID: pid_t
+    ) -> Bool {
+        let maxLayer = Int(CGWindowLevelForKey(.popUpMenuWindow))
+        let menuBarLayer = Int(CGWindowLevelForKey(.mainMenuWindow))
+        let top = windows.first { window in
+            guard window.layer >= 0, window.layer <= maxLayer, !window.frame.isEmpty else { return false }
+            if window.pid == ownPID, pid != ownPID { return false }
+            if role == "AXMenuBarItem", window.layer == menuBarLayer { return false }
+            return window.frame.contains(point)
+        }
+        if let windowID {
+            guard let top else { return false }
+            return top.pid == pid && top.windowID == windowID
+        }
+        if let top {
+            return top.pid == pid
+        }
+        return role == "AXMenuBarItem" && frontmostPID == pid
+    }
+
+    private static func revalidateTarget(_ element: AXElement, at point: CGPoint) -> ValidatedTarget? {
+        element.setMessagingTimeout(0.15)
+        let values = element.values(["AXPosition", "AXSize", "AXEnabled"])
+        let frame = AXDecode.point(values[0]).flatMap { origin in
+            AXDecode.size(values[1]).map { CGRect(origin: origin, size: $0) }
+        }
+        guard isLiveTargetValid(frame: frame, enabled: values[2] as? Bool, point: point) else { return nil }
+        return ValidatedTarget(windowID: WindowID.of(element))
+    }
+
+    private static func onScreenWindows() -> [ScreenWindow] {
+        guard
+            let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]]
+        else { return [] }
+        return list.compactMap { info in
+            guard let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                let windowID = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                let layer = info[kCGWindowLayer as String] as? Int,
+                ((info[kCGWindowAlpha as String] as? Double) ?? 1) > 0.05,
+                let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                let frame = CGRect(dictionaryRepresentation: bounds), !frame.isEmpty
+            else { return nil }
+            return ScreenWindow(pid: pid, windowID: windowID, frame: frame, layer: layer)
+        }
     }
 
     // MARK: Synthetic events

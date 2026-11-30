@@ -5,6 +5,15 @@
     <link>https://github.com/AriaTofighi/salad</link>
     <description>Salad updates</description>
     <item>
+      <title>Salad 0.9.1</title>
+      <pubDate>Mon, 30 Nov 2026 01:20:50 +0000</pubDate>
+      <sparkle:version>24</sparkle:version>
+      <sparkle:shortVersionString>0.9.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/AriaTofighi/salad/releases/tag/v0.9.1</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/AriaTofighi/salad/releases/download/v0.9.1/Salad-0.9.1.zip" sparkle:edSignature="s5c8xHIOFNLAT1XH27V4jWwkspJsxFkNdx6wzSdEuqXwpi0cHtFg2uH07caRVUFJTpR4yFc8ZOhbG6G+rkYUCA==" length="2422831" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Salad 0.9.0</title>
       <pubDate>Mon, 30 Nov 2026 00:55:34 +0000</pubDate>
       <sparkle:version>23</sparkle:version>

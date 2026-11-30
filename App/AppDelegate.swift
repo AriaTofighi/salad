@@ -48,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hyperApplied: Bool?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = MainMenu.make(settings: #selector(openSettingsFromMenu(_:)))
         Log.app.info("Salad \(AppInfo.version, privacy: .public) (\(AppInfo.build, privacy: .public)) launched")
 
         if CommandLine.arguments.contains("--watch-mission-control") {
@@ -106,6 +107,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if !permission.isGranted {
             showOnboarding()
         }
+    }
+
+    /// Salad → Settings… in the menu bar, and ⌘, in Salad's windows.
+    @objc func openSettingsFromMenu(_ sender: Any?) { showSettings() }
+
+    /// Clicking Salad in the Dock (shown only while a window is open) brings its windows back.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        let windows = [tourWindow, onboardingWindow, settingsWindow, inspectorWindow].compactMap { $0 }
+        if let window = windows.first(where: { $0.isVisible || $0.isMiniaturized }) {
+            presentWindow(window)
+        } else {
+            showSettings()
+        }
+        return false
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -481,7 +496,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Brings Salad and one of its windows to the front.
     private func presentWindow(_ window: NSWindow?) {
         guard let window else { return }
-        if !window.isVisible { window.center() }
+        if !window.isVisible && !window.isMiniaturized { centreExactly(window) }
+        // While one of Salad's windows is open, show Salad in the Dock and the app switcher, so
+        // the window can be found again once another app covers it or it's minimised.
+        NSApp.setActivationPolicy(.regular)
         window.collectionBehavior.insert(.moveToActiveSpace)
         if window.isMiniaturized { window.deminiaturize(nil) }
         // Cooperative `NSApp.activate()` can be ignored for an `.accessory` app when another app is
@@ -490,11 +508,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
     }
+
+    /// Centres a window on the screen the pointer is on. `NSWindow.center()` sets windows well
+    /// above the middle, which looks off for small windows like the tour.
+    private func centreExactly(_ window: NSWindow) {
+        // A SwiftUI window isn't sized until its first layout. Size it now, or it's centred as a
+        // tiny window and then grows up and to the right from there.
+        if let view = window.contentViewController?.view, window.frame.width < 100 || window.frame.height < 100 {
+            view.layoutSubtreeIfNeeded()
+            let fitting = view.fittingSize
+            if fitting.width > 0, fitting.height > 0 { window.setContentSize(fitting) }
+        }
+        let pointer = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
+        guard let visible = screen?.visibleFrame else { return window.center() }
+        let size = window.frame.size
+        window.setFrameOrigin(
+            CGPoint(x: (visible.midX - size.width / 2).rounded(), y: (visible.midY - size.height / 2).rounded()))
+    }
+
+    /// Back to a menu bar–only app once none of Salad's windows is open.
+    private func hideFromDockIfNoWindows(closing: NSWindow) {
+        let windows = [settingsWindow, inspectorWindow, tourWindow, onboardingWindow].compactMap { $0 }
+        let open = windows.contains { $0 !== closing && ($0.isVisible || $0.isMiniaturized) }
+        if !open { NSApp.setActivationPolicy(.accessory) }
+    }
 }
 
 extension AppDelegate: NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
+        // After the other handlers: closing the tour may open the Accessibility window.
+        defer { hideFromDockIfNoWindows(closing: window) }
         if window === onboardingWindow {
             // Stop polling once the user is done with onboarding; activation re-checks anyway.
             permission.stopMonitoring()

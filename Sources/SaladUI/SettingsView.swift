@@ -80,6 +80,7 @@ public struct SettingsView: View {
     private let recorder: ShortcutRecorder
     @State private var pane: Pane? = .general
     @State private var launchAtLogin = false
+    @State private var confirmingReset = false
 
     public init(
         store: SettingsStore, stableLabels: StableLabelStore, stats: StatsStore, models: ModelStore,
@@ -116,6 +117,7 @@ public struct SettingsView: View {
         }
         .frame(minWidth: 680, minHeight: 480)
         .onDisappear { recorder.stop() }
+        .onChange(of: pane) { _, _ in recorder.stop() }  // don't keep catching keys on another page
     }
 
     /// The height of a window title bar with a unified toolbar, where the window buttons sit.
@@ -280,10 +282,14 @@ public struct SettingsView: View {
                 Text("Extra large").tag(AppSettings.LabelSize.extraLarge)
             }
             LabeledContent("Corner radius") {
-                Slider(value: binding(\.appearance.cornerRadius), in: 0...9)
+                SliderWithValue(
+                    value: binding(\.appearance.cornerRadius), range: 0...9,
+                    format: { "\(Int($0.rounded())) pt" })
             }
             LabeledContent("Opacity") {
-                Slider(value: binding(\.appearance.opacity), in: 0.4...1)
+                SliderWithValue(
+                    value: binding(\.appearance.opacity), range: 0.4...1,
+                    format: { $0.formatted(.percent.precision(.fractionLength(0))) })
             }
         }
     }
@@ -344,12 +350,10 @@ public struct SettingsView: View {
 
     @ViewBuilder private var apps: some View {
         Section {
-            if store.settings.apps.ignored.isEmpty {
-                Text("No ignored apps.").foregroundStyle(.secondary)
-            }
             ForEach(store.settings.apps.ignored, id: \.self) { bundleID in
                 HStack {
-                    Text(context.appName(bundleID))
+                    AppNameLabel(bundleID: bundleID, name: context.appName(bundleID))
+                        .help(bundleID)
                     Spacer()
                     Button {
                         store.update { $0.apps.ignored.removeAll { $0 == bundleID } }
@@ -357,8 +361,9 @@ public struct SettingsView: View {
                         Image(systemName: "minus.circle")
                     }
                     .buttonStyle(.borderless)
+                    .help("Stop ignoring this app")
+                    .accessibilityLabel("Stop ignoring \(context.appName(bundleID))")
                 }
-                .help(bundleID)
             }
             Button("Add App…") {
                 for bundleID in Self.chooseApps() where !store.settings.apps.ignored.contains(bundleID) {
@@ -398,15 +403,25 @@ public struct SettingsView: View {
             }
             HStack {
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([store.fileURL]) }
-                Button("Accessibility Inspector…") { context.openInspector() }
                 Button("Export…", action: export)
                 Button("Import…", action: importFile)
-                Spacer()
-                Button("Reset to Defaults", role: .destructive) { store.resetToDefaults() }
             }
         } footer: {
             Text("Changes apply as soon as the file is saved, so you can manage it in your dotfiles.")
                 .foregroundStyle(.secondary)
+        }
+        Section {
+            LabeledContent("Accessibility Inspector") {
+                Button("Open…") { context.openInspector() }
+            }
+            LabeledContent("Reset all settings") {
+                Button("Reset to Defaults…", role: .destructive) { confirmingReset = true }
+            }
+            .confirmationDialog("Reset all settings to their defaults?", isPresented: $confirmingReset) {
+                Button("Reset to Defaults", role: .destructive) { store.resetToDefaults() }
+            } message: {
+                Text("Your shortcuts, labels, appearance and per-app settings go back to how Salad started.")
+            }
         }
     }
 
@@ -438,8 +453,15 @@ public struct SettingsView: View {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "salad-config.json"
         panel.allowedContentTypes = [.json]
-        guard panel.runModal() == .OK, let url = panel.url, let data = try? store.exportData() else { return }
-        try? data.write(to: url, options: .atomic)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try store.exportData().write(to: url, options: .atomic)
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Couldn't export settings."
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+        }
     }
 
     private func importFile() {
@@ -457,7 +479,23 @@ public struct SettingsView: View {
     }
 }
 
-/// Per-app detection and click method.
+/// A slider with its current value shown in grey beside it.
+private struct SliderWithValue: View {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let format: (Double) -> String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Slider(value: $value, in: range)
+            Text(format(value))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 40, alignment: .trailing)
+        }
+    }
+}
+
 /// The page title in the title bar band. Scrolled content passes under it: on macOS 26 the system's
 /// scroll edge effect fades and blurs it, as in System Settings; earlier, a bar material hides it.
 private struct PageTitleBar: ViewModifier {
@@ -486,7 +524,7 @@ private struct AppOverrideRow: View {
 
     var body: some View {
         HStack {
-            Text(name)
+            AppNameLabel(bundleID: bundleID, name: name)
             Spacer()
             Picker("Web pages", selection: detection) {
                 Text("Default").tag(DetectionMode?.none)
@@ -505,6 +543,8 @@ private struct AppOverrideRow: View {
                 Image(systemName: "minus.circle")
             }
             .buttonStyle(.borderless)
+            .help("Remove this app's settings")
+            .accessibilityLabel("Remove settings for \(name)")
         }
     }
 
@@ -568,6 +608,18 @@ private struct StableLabelsEditor: View {
     let alphabet: [Character]
     let appName: (String) -> String
     @State private var expanded: Set<String> = []
+    @State private var confirmingForget: ForgetTarget?
+
+    private enum ForgetTarget: Identifiable {
+        case all
+        case app(String)
+        var id: String {
+            switch self {
+            case .all: "*"
+            case .app(let bundleID): bundleID
+            }
+        }
+    }
 
     var body: some View {
         if store.apps.isEmpty {
@@ -582,21 +634,48 @@ private struct StableLabelsEditor: View {
                         )
                         .padding(.top, signature == entries.first?.key ? 8 : 0)
                     }
-                    Button("Forget All for \(appName(bundleID))", role: .destructive) {
-                        store.removeAll(bundleID: bundleID)
+                    Button("Forget All for \(appName(bundleID))…", role: .destructive) {
+                        confirmingForget = .app(bundleID)
                     }
                     .buttonStyle(.link)
                 } label: {
                     // The whole header row opens and closes the group, not just the chevron.
-                    LabeledContent(appName(bundleID), value: "\(store.labels(for: bundleID).count)")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            withAnimation { isExpanded(bundleID).wrappedValue.toggle() }
-                        }
+                    LabeledContent {
+                        Text("\(store.labels(for: bundleID).count)")
+                    } label: {
+                        AppNameLabel(bundleID: bundleID, name: appName(bundleID))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation { isExpanded(bundleID).wrappedValue.toggle() }
+                    }
                 }
             }
-            Button("Forget All Labels", role: .destructive) { store.removeAll() }
+            Button("Forget All Labels…", role: .destructive) { confirmingForget = .all }
+                .confirmationDialog(
+                    forgetTitle,
+                    isPresented: Binding(get: { confirmingForget != nil }, set: { if !$0 { confirmingForget = nil } }),
+                    presenting: confirmingForget
+                ) { target in
+                    Button("Forget", role: .destructive) {
+                        switch target {
+                        case .all: store.removeAll()
+                        case .app(let bundleID): store.removeAll(bundleID: bundleID)
+                        }
+                    }
+                } message: { _ in
+                    Text(
+                        "Controls get new labels the next time you show labels. Labels you typed yourself are lost too."
+                    )
+                }
+        }
+    }
+
+    private var forgetTitle: String {
+        switch confirmingForget {
+        case .app(let bundleID): "Forget all labels for \(appName(bundleID))?"
+        default: "Forget all remembered labels?"
         }
     }
 
@@ -661,6 +740,7 @@ private struct StableLabelRow: View {
                 }
                 .buttonStyle(.borderless)
                 .help("Forget this label")
+                .accessibilityLabel("Forget label \(current)")
             }
             if let problem {
                 Text(problem).font(.caption).foregroundStyle(.red)

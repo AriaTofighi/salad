@@ -13,6 +13,7 @@ struct StatsView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var selectedDay: Date?
+    @State private var confirmingReset = false
 
     private let window = 30
 
@@ -42,7 +43,11 @@ struct StatsView: View {
                     Text("No clicks yet.").foregroundStyle(.secondary)
                 }
                 ForEach(Array(top), id: \.key) { bundleID, clicks in
-                    LabeledContent(appName(bundleID), value: clicks.formatted())
+                    LabeledContent {
+                        Text(clicks.formatted())
+                    } label: {
+                        AppNameLabel(bundleID: bundleID, name: appName(bundleID))
+                    }
                 }
             }
             Section {
@@ -51,7 +56,12 @@ struct StatsView: View {
                         value: secondsPerClick, in: 0.5...5, step: 0.5,
                         label: { Text(secondsPerClick.wrappedValue.formatted(.number.precision(.fractionLength(1)))) })
                 }
-                Button("Reset Stats", role: .destructive) { stats.reset() }
+                Button("Reset Stats…", role: .destructive) { confirmingReset = true }
+                    .confirmationDialog("Reset all usage stats?", isPresented: $confirmingReset) {
+                        Button("Reset Stats", role: .destructive) { stats.reset() }
+                    } message: {
+                        Text("Your click counts and history start again from zero.")
+                    }
             } footer: {
                 Text("Time saved assumes each keyboard click spares one trip to the mouse.")
                     .foregroundStyle(.secondary)

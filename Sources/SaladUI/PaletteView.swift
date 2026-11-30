@@ -44,13 +44,14 @@ public struct PaletteView: View {
             HStack(spacing: 8) {
                 Image(systemName: "filemenu.and.selection")
                     .foregroundStyle(.secondary)
-                Text(model.query.isEmpty ? "Search \(model.appName)'s menus" : model.query)
+                Text(model.query.isEmpty ? placeholder : model.query)
                     .foregroundStyle(model.query.isEmpty ? .secondary : .primary)
                 Spacer()
                 if model.isIndexing {
                     ProgressView().controlSize(.small)
                 } else {
-                    Text("\(model.total) commands").font(.caption).foregroundStyle(.tertiary)
+                    Text(model.total == 1 ? "1 command" : "\(model.total) commands")
+                        .font(.caption).foregroundStyle(.tertiary)
                 }
             }
             .font(.system(size: 16, weight: .medium))
@@ -94,5 +95,9 @@ public struct PaletteView: View {
         }
         .frame(width: 620, alignment: .leading)
         .saladPanelBackground(cornerRadius: 16)
+    }
+
+    private var placeholder: String {
+        model.appName.isEmpty ? "Search menus" : "Search \(model.appName)'s menus"
     }
 }

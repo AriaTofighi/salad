@@ -12,7 +12,6 @@ struct VisionSettingsView: View {
     let modelChanged: () -> Void
 
     @State private var hasPermission = WindowCapture.hasPermission
-    private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
         Section {
@@ -39,7 +38,14 @@ struct VisionSettingsView: View {
             )
             .foregroundStyle(.secondary)
         }
-        .onReceive(timer) { _ in hasPermission = WindowCapture.hasPermission }
+        // Notice when Screen Recording is allowed in System Settings, but only while it matters.
+        .task(id: settings.settings.vision.enabled && !hasPermission) {
+            guard settings.settings.vision.enabled, !hasPermission else { return }
+            while !Task.isCancelled, !hasPermission {
+                try? await Task.sleep(for: .seconds(1))
+                hasPermission = WindowCapture.hasPermission
+            }
+        }
 
         Section {
             Toggle("Also use the downloaded detector", isOn: bind(\.vision.useDetector))

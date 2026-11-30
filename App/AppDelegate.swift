@@ -482,8 +482,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func presentWindow(_ window: NSWindow?) {
         guard let window else { return }
         if !window.isVisible { window.center() }
-        NSApp.activate()
+        window.collectionBehavior.insert(.moveToActiveSpace)
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        // Cooperative `NSApp.activate()` can be ignored for an `.accessory` app when another app is
+        // active and hasn't yielded, leaving the window behind it.
+        NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
     }
 }
 

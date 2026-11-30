@@ -168,10 +168,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         DispatchQueue.main.async { [actions] in actions.trigger(kind) }
     }
 
-    @objc private func openSettings() {
-        // Let the status menu finish dismissing before Settings requests keyboard focus.
-        DispatchQueue.main.async { [actions] in actions.showSettings() }
-    }
+    @objc private func openSettings() { actions.showSettings() }
     @objc private func checkForUpdates() { actions.checkForUpdates() }
     @objc private func openOnboarding() { actions.showOnboarding() }
     @objc private func togglePause() { actions.togglePause() }

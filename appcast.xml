@@ -1,0 +1,17 @@
+<?xml version='1.0' encoding='utf-8'?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <title>Salad</title>
+    <link>https://github.com/AriaTofighi/salad</link>
+    <description>Salad updates</description>
+    <item>
+      <title>Salad 0.9.0</title>
+      <pubDate>Mon, 30 Nov 2026 00:55:34 +0000</pubDate>
+      <sparkle:version>23</sparkle:version>
+      <sparkle:shortVersionString>0.9.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/AriaTofighi/salad/releases/tag/v0.9.0</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/AriaTofighi/salad/releases/download/v0.9.0/Salad-0.9.0.zip" sparkle:edSignature="PDo8BlJzOOS3yJTCHclIHqAqc73/EEpvMH8L2LibqJeRZLcLQQXYDWkOubTrO6fedOhhKC7xFybXURnDR66WCg==" length="2418290" type="application/octet-stream" />
+    </item>
+  </channel>
+</rss>

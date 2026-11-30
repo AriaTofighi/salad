@@ -507,13 +507,19 @@ private struct PageTitleBar: ViewModifier {
             .font(.title3.weight(.semibold))
             .padding(.horizontal, 20)
             .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
-        if #available(macOS 26, *) {
-            content
-                .safeAreaBar(edge: .top, spacing: 0) { label }
-                .scrollEdgeEffectStyle(.soft, for: .top)
-        } else {
+        // These APIs exist only in the macOS 26 SDK; older SDKs (and so older CI images) get the
+        // bar material on every macOS.
+        #if compiler(>=6.2)
+            if #available(macOS 26, *) {
+                content
+                    .safeAreaBar(edge: .top, spacing: 0) { label }
+                    .scrollEdgeEffectStyle(.soft, for: .top)
+            } else {
+                content.safeAreaInset(edge: .top, spacing: 0) { label.background(.bar) }
+            }
+        #else
             content.safeAreaInset(edge: .top, spacing: 0) { label.background(.bar) }
-        }
+        #endif
     }
 }
 

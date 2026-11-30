@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import Dispatch
-import Testing
-
 import SaladAX
+import Testing
 
 @Test("A menu selection can finish while the opening press waits for the menu to close")
 func selectWhileOpeningMenu() {

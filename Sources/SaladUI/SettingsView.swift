@@ -567,28 +567,45 @@ private struct StableLabelsEditor: View {
     let store: StableLabelStore
     let alphabet: [Character]
     let appName: (String) -> String
+    @State private var expanded: Set<String> = []
 
     var body: some View {
         if store.apps.isEmpty {
             Text("No labels remembered yet.").foregroundStyle(.secondary)
         } else {
             ForEach(store.apps.keys.sorted { appName($0) < appName($1) }, id: \.self) { bundleID in
-                DisclosureGroup {
+                DisclosureGroup(isExpanded: isExpanded(bundleID)) {
                     let entries = store.labels(for: bundleID).sorted { $0.value.label < $1.value.label }
                     ForEach(entries, id: \.key) { signature, entry in
                         StableLabelRow(
-                            store: store, bundleID: bundleID, signature: signature, entry: entry, alphabet: alphabet)
+                            store: store, bundleID: bundleID, signature: signature, entry: entry, alphabet: alphabet
+                        )
+                        .padding(.top, signature == entries.first?.key ? 8 : 0)
                     }
                     Button("Forget All for \(appName(bundleID))", role: .destructive) {
                         store.removeAll(bundleID: bundleID)
                     }
                     .buttonStyle(.link)
                 } label: {
+                    // The whole header row opens and closes the group, not just the chevron.
                     LabeledContent(appName(bundleID), value: "\(store.labels(for: bundleID).count)")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation { isExpanded(bundleID).wrappedValue.toggle() }
+                        }
                 }
             }
             Button("Forget All Labels", role: .destructive) { store.removeAll() }
         }
+    }
+
+    private func isExpanded(_ bundleID: String) -> Binding<Bool> {
+        Binding(
+            get: { expanded.contains(bundleID) },
+            set: { open in
+                if open { expanded.insert(bundleID) } else { expanded.remove(bundleID) }
+            })
     }
 }
 
@@ -600,15 +617,38 @@ private struct StableLabelRow: View {
     let alphabet: [Character]
     @State private var text = ""
     @State private var problem: String?
+    @FocusState private var isRecording: Bool
+
+    private var current: String { entry.label.uppercased() }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
-                TextField("Label", text: $text)
+                // Works like a shortcut recorder: click, type the letters, and it saves itself once the
+                // label is as long as the old one. Return saves early, Escape puts the old label back.
+                TextField("Label", text: $text, prompt: Text(current))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
                     .font(.system(.body, design: .monospaced))
-                    .frame(width: 70)
-                    .onSubmit(save)
-                    .onAppear { text = entry.label.uppercased() }
+                    .frame(width: 56)
+                    .focused($isRecording)
+                    .onSubmit { save() }
+                    .onExitCommand(perform: cancel)
+                    .onAppear { text = current }
+                    .onChange(of: isRecording) { _, recording in
+                        if recording {
+                            text = ""
+                            problem = nil
+                        } else if text.isEmpty || text == current || problem != nil {
+                            text = current
+                            problem = nil
+                        } else {
+                            save(endRecording: false)
+                            if problem != nil { text = current }
+                        }
+                    }
+                    .onChange(of: text) { _, newValue in typed(newValue) }
+                    .onChange(of: entry.label) { _, _ in if !isRecording { text = current } }
                 Text(entry.name ?? "Unnamed")
                 Text(entry.role.replacingOccurrences(of: "AX", with: ""))
                     .foregroundStyle(.secondary)
@@ -624,13 +664,43 @@ private struct StableLabelRow: View {
             }
             if let problem {
                 Text(problem).font(.caption).foregroundStyle(.red)
+            } else if isRecording {
+                Text("Type a new label. Esc cancels.").font(.caption).foregroundStyle(.secondary)
             }
         }
     }
 
-    private func save() {
+    /// Keeps only label letters, uppercased, and saves once the label reaches its old length.
+    private func typed(_ value: String) {
+        guard isRecording else { return }
+        let allowed = String(value.uppercased().filter { alphabet.contains(Character($0.lowercased())) })
+            .prefix(max(current.count, 1))
+        if allowed != value {
+            if allowed.count < value.count { NSSound.beep() }
+            text = String(allowed)
+            return
+        }
+        problem = nil
+        if allowed.count == current.count { save() }
+    }
+
+    private func save(endRecording: Bool = true) {
+        guard !text.isEmpty else { return cancel() }
+        guard text != current else { return finish(endRecording) }
         problem = store.setLabel(text, signature: signature, bundleID: bundleID, alphabet: alphabet)
-        if problem == nil { text = text.uppercased() }
+        if problem == nil { finish(endRecording) } else if endRecording { NSSound.beep() }
+    }
+
+    private func cancel() {
+        text = current
+        problem = nil
+        finish(true)
+    }
+
+    private func finish(_ endRecording: Bool) {
+        guard endRecording, isRecording else { return }
+        isRecording = false
+        NSApp.keyWindow?.makeFirstResponder(nil)
     }
 }
 

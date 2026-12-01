@@ -86,6 +86,7 @@ jobs:
           REVISION: ${{ inputs.revision }}
         run: |
           tag="vision-model-${REVISION:0:12}"
-          gh release create "$tag" work/UIDetector.zip work/UIDetector.zip.sha256 \
+          # Not marked latest, so Salad's own release stays the one the Releases page leads with.
+          gh release create "$tag" work/UIDetector.zip work/UIDetector.zip.sha256 --latest=false \
             --title "UI detector (${REVISION:0:12})" \
             --notes "OmniParser v2.0 icon_detect, converted for Salad. Weights: AGPL-3.0 (see LICENSE in the zip)."

@@ -23,9 +23,15 @@ public struct ModelManifest: Codable, Equatable, Sendable {
         self.license = license
     }
 
-    /// The published model, once the conversion pipeline (`vision/`) has released one.
-    /// `nil` until then: OCR works without it.
-    public static let published: ModelManifest? = nil
+    /// The published model: OmniParser v2.0 `icon_detect` at Hugging Face revision f55d0750e5b9,
+    /// converted by the `vision/` pipeline (release `vision-model-f55d0750e5b9`).
+    public static let published: ModelManifest? = URL(
+        string: "https://github.com/AriaTofighi/salad/releases/download/vision-model-f55d0750e5b9/UIDetector.zip"
+    ).map { url in
+        ModelManifest(
+            url: url, sha256: "6a647d85fec35e98e6c12c85a6e2e44cfe18fbb455986412ecbb6b6416a5d9f8",
+            version: "OmniParser 2.0", license: "AGPL-3.0")
+    }
 }
 
 /// Downloads, verifies, compiles and keeps the UI detector (PLAN.md §4.11).

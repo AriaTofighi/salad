@@ -7,6 +7,13 @@ ifneq (,$(findstring CommandLineTools,$(DEV_DIR)))
   CLT_LIB := $(DEV_DIR)/Library/Developer/usr/lib
   TEST_FLAGS := -Xswiftc -F -Xswiftc $(CLT_FW) -Xlinker -F -Xlinker $(CLT_FW) \
                 -Xlinker -rpath -Xlinker $(CLT_FW) -Xlinker -rpath -Xlinker $(CLT_LIB)
+  # From the macOS 27 SDK, SwiftUI's @State is a macro whose plugin ships only with Xcode, so
+  # build against the macOS 26 SDK the Command Line Tools also include. Override with SDKROOT.
+  SDK26 := $(lastword $(sort $(wildcard $(DEV_DIR)/SDKs/MacOSX26.*.sdk)))
+  ifneq (,$(SDK26))
+    SDKROOT ?= $(SDK26)
+    export SDKROOT
+  endif
 endif
 
 FORMAT_PATHS := Package.swift App Sources Tests
@@ -20,14 +27,15 @@ test:             ## Run unit tests
 	swift test $(TEST_FLAGS)
 
 app:              ## Assemble and sign build/debug/Salad.app
-	Scripts/bundle.sh debug
+	@Scripts/bundle.sh debug
 
 release:          ## Assemble and sign build/release/Salad.app
 	Scripts/bundle.sh release
 
 run: app          ## Build the app and launch it
-	-pkill -x Salad
-	open build/debug/Salad.app
+	@# Quit any running Salad first (it's fine if none is) and wait, so `open` starts the new build.
+	@if pkill -x Salad; then while pgrep -x Salad >/dev/null; do sleep 0.1; done; fi
+	@open build/debug/Salad.app
 
 lint:             ## Check formatting (fails on any difference)
 	swift format lint --strict --recursive $(FORMAT_PATHS)

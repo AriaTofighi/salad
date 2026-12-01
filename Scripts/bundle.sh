@@ -24,8 +24,19 @@ cd "$ROOT"
 IDENTITY="${SALAD_SIGN_IDENTITY:-Salad Code Signing}"
 BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Resources/Info.plist)"
 
-swift build -c "$CONFIG" --product Salad
-BIN_DIR="$(swift build -c "$CONFIG" --show-bin-path)"
+# SwiftPM (from Swift 6.4) links the binary as if built with the macOS 14 SDK, our minimum, and
+# macOS then runs it in compatibility mode: no Liquid Glass or scroll edge effects. Record the
+# real SDK version.
+LINK_FLAGS=()
+SDK_PATH="${SDKROOT:-$(xcrun --show-sdk-path 2>/dev/null || true)}"
+if [[ -n "$SDK_PATH" && -f "$SDK_PATH/SDKSettings.plist" ]]; then
+  SDK_VERSION="$(plutil -extract Version raw "$SDK_PATH/SDKSettings.plist")"
+  MIN_MACOS="14.0"  # Package.swift's platforms
+  LINK_FLAGS=(-Xlinker -platform_version -Xlinker macos -Xlinker "$MIN_MACOS" -Xlinker "$SDK_VERSION")
+fi
+
+swift build -c "$CONFIG" --product Salad ${LINK_FLAGS[@]+"${LINK_FLAGS[@]}"}
+BIN_DIR="$(swift build -c "$CONFIG" --show-bin-path ${LINK_FLAGS[@]+"${LINK_FLAGS[@]}"})"
 
 APP="$ROOT/build/$CONFIG/Salad.app"
 rm -rf "$APP"
@@ -47,8 +58,11 @@ mkdir -p "$APP/Contents/Frameworks"
 find "$BIN_DIR" -maxdepth 1 -name '*.framework' -exec cp -R {} "$APP/Contents/Frameworks/" \;
 
 # Release builds get their version from the environment (the release workflow sets these).
-if [[ -n "${SALAD_VERSION:-}" ]]; then
-  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $SALAD_VERSION" "$APP/Contents/Info.plist"
+# Local builds are named after the nearest tag, e.g. 0.9.1-5-g8b42342-dirty: five commits past
+# 0.9.1, with uncommitted changes.
+LOCAL_VERSION="$(git describe --tags --dirty 2>/dev/null | sed 's/^v//' || true)"
+if [[ -n "${SALAD_VERSION:-$LOCAL_VERSION}" ]]; then
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${SALAD_VERSION:-$LOCAL_VERSION}" "$APP/Contents/Info.plist"
 fi
 if [[ -n "${SALAD_BUILD:-}" ]]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $SALAD_BUILD" "$APP/Contents/Info.plist"
@@ -56,6 +70,17 @@ fi
 if [[ -n "${SALAD_UPDATE_PUBLIC_KEY:-}" ]]; then
   /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey $SALAD_UPDATE_PUBLIC_KEY" "$APP/Contents/Info.plist"
 fi
+
+# Signs quietly: codesign notes every signature it overwrites, and Sparkle arrives signed by its
+# developers, so those notes are expected. Anything else codesign says still shows.
+sign() {
+  local output
+  if ! output="$(codesign "$@" 2>&1)"; then
+    echo "$output" >&2
+    return 1
+  fi
+  if [[ -n "$output" ]]; then grep -v ': replacing existing signature$' <<<"$output" >&2 || true; fi
+}
 
 # `security find-identity` without -v also lists self-signed (untrusted) identities, which codesign can still use.
 if security find-identity -p codesigning 2>/dev/null | grep -q "\"$IDENTITY\""; then
@@ -70,14 +95,14 @@ fi
 for framework in "$APP"/Contents/Frameworks/*.framework; do
   [[ -e "$framework" ]] || continue
   find "$framework" \( -name '*.xpc' -o -name '*.app' \) -prune -print0 | while IFS= read -r -d '' nested; do
-    codesign --force --sign "${SIGN[@]}" --timestamp=none "$nested"
+    sign --force --sign "${SIGN[@]}" --timestamp=none "$nested"
   done
   if [[ -e "$framework/Versions/Current/Autoupdate" ]]; then
-    codesign --force --sign "${SIGN[@]}" --timestamp=none "$framework/Versions/Current/Autoupdate"
+    sign --force --sign "${SIGN[@]}" --timestamp=none "$framework/Versions/Current/Autoupdate"
   fi
-  codesign --force --sign "${SIGN[@]}" --timestamp=none "$framework"
+  sign --force --sign "${SIGN[@]}" --timestamp=none "$framework"
 done
-codesign --force --sign "${SIGN[@]}" --identifier "$BUNDLE_ID" --timestamp=none "$APP"
+sign --force --sign "${SIGN[@]}" --identifier "$BUNDLE_ID" --timestamp=none "$APP"
 
 codesign --verify --strict "$APP"
 echo "Built $APP"

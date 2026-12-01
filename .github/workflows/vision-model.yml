@@ -64,6 +64,8 @@ jobs:
 
       - name: Package
         run: |
+          # The container ran as root, so its output is root's; take it back before adding to it.
+          sudo chown -R "$(id -u):$(id -g)" work/out
           cd work/out
           cp ../LICENSE-weights LICENSE
           zip -qr ../UIDetector.zip UIDetector.mlpackage LICENSE

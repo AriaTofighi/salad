@@ -15,6 +15,8 @@ public struct SettingsContext {
     public var appName: (String) -> String
     public var version: String
     public var showTour: () -> Void
+    public var isPaused: () -> Bool
+    public var setPaused: (Bool) -> Void
     public var instantSpacesSupported: Bool
     /// The detector model was installed or removed.
     public var modelChanged: () -> Void
@@ -23,13 +25,16 @@ public struct SettingsContext {
     public init(
         keyName: @escaping (UInt16) -> String, isLaunchAtLoginEnabled: @escaping () -> Bool,
         setLaunchAtLogin: @escaping (Bool) -> Void, appName: @escaping (String) -> String, version: String,
-        showTour: @escaping () -> Void = {}, instantSpacesSupported: Bool = true,
+        showTour: @escaping () -> Void = {}, isPaused: @escaping () -> Bool = { false },
+        setPaused: @escaping (Bool) -> Void = { _ in }, instantSpacesSupported: Bool = true,
         modelChanged: @escaping () -> Void = {}, openInspector: @escaping () -> Void = {}
     ) {
         self.openInspector = openInspector
         self.modelChanged = modelChanged
         self.instantSpacesSupported = instantSpacesSupported
         self.showTour = showTour
+        self.isPaused = isPaused
+        self.setPaused = setPaused
         self.keyName = keyName
         self.isLaunchAtLoginEnabled = isLaunchAtLoginEnabled
         self.setLaunchAtLogin = setLaunchAtLogin
@@ -80,7 +85,10 @@ public struct SettingsView: View {
     private let recorder: ShortcutRecorder
     @State private var pane: Pane? = .general
     @State private var launchAtLogin = false
+    @State private var paused = false
     @State private var confirmingReset = false
+    /// "Custom" picked for label letters while they still match a preset.
+    @State private var editingCustomLetters = false
 
     public init(
         store: SettingsStore, stableLabels: StableLabelStore, stats: StatsStore, models: ModelStore,
@@ -104,6 +112,8 @@ public struct SettingsView: View {
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
+            // The compact title bar is short; keep the first item clear of the window buttons.
+            .safeAreaPadding(.top, 26)
             .frame(width: 200)
             .background(SidebarMaterial().ignoresSafeArea())
 
@@ -120,8 +130,9 @@ public struct SettingsView: View {
         .onChange(of: pane) { _, _ in recorder.stop() }  // don't keep catching keys on another page
     }
 
-    /// The height of a window title bar with a unified toolbar, where the window buttons sit.
-    private static let titleBandHeight: CGFloat = 52
+    /// The page title's band: the title sits as far from the top as from the left, with as much
+    /// space below it, and the scroll line runs along the bottom.
+    public static let titleBandHeight: CGFloat = 52
 
     private var detail: some View {
         Form {
@@ -148,6 +159,16 @@ public struct SettingsView: View {
         Binding(get: { store.settings[keyPath: path] }, set: { value in store.update { $0[keyPath: path] = value } })
     }
 
+    /// The label letter preset, or Custom, which shows the letters field.
+    private var letterOrder: Binding<AppSettings.LetterOrder> {
+        Binding(
+            get: { editingCustomLetters ? .custom : store.settings.labels.letterOrder },
+            set: { order in
+                editingCustomLetters = order == .custom
+                if let alphabet = order.alphabet { store.update { $0.labels.alphabet = alphabet } }
+            })
+    }
+
     // MARK: Panes
 
     @ViewBuilder private var general: some View {
@@ -158,6 +179,13 @@ public struct SettingsView: View {
                     guard enabled != context.isLaunchAtLoginEnabled() else { return }
                     context.setLaunchAtLogin(enabled)
                     launchAtLogin = context.isLaunchAtLoginEnabled()  // macOS may need approval first
+                }
+            Toggle("Show Salad in the menu bar", isOn: binding(\.showMenuBarIcon))
+            Toggle("Pause Salad", isOn: $paused)
+                .onAppear { paused = context.isPaused() }
+                .onChange(of: paused) { _, value in
+                    context.setPaused(value)
+                    paused = context.isPaused()
                 }
         }
         Section {
@@ -188,7 +216,7 @@ public struct SettingsView: View {
                 keyName: context.keyName)
         } footer: {
             Text(
-                "Click a shortcut, then press the new keys. Tap a modifier once or twice to use it alone, Delete to clear, or Esc to cancel. In label mode, press / for Search, Space for Scroll, \",\" for Menus, or Tab for Grid, so these shortcuts are optional."
+                "Click a shortcut, then press the keys. You can also tap a key like ⌘ on its own."
             )
             .foregroundStyle(.secondary)
         }
@@ -200,7 +228,7 @@ public struct SettingsView: View {
             Text("Hyper key")
         } footer: {
             Text(
-                "Hyper shortcuts rarely conflict with other apps. Caps Lock returns to normal when this is off or when Salad quits."
+                "Caps Lock goes back to normal when this is off or Salad quits."
             )
             .foregroundStyle(.secondary)
         }
@@ -208,10 +236,21 @@ public struct SettingsView: View {
 
     @ViewBuilder private var labels: some View {
         Section {
-            TextField("Letters", text: binding(\.labels.alphabet))
-                .font(.system(.body, design: .monospaced))
-            if let problem = store.settings.labels.alphabetProblem {
-                Text(problem).foregroundStyle(.red).font(.caption)
+            Picker("Letter order", selection: letterOrder) {
+                Text("Home row first").tag(AppSettings.LetterOrder.homeRow)
+                Text("Alphabetical").tag(AppSettings.LetterOrder.alphabetical)
+                Text("Custom").tag(AppSettings.LetterOrder.custom)
+            }
+            if letterOrder.wrappedValue == .custom {
+                TextField("Letters", text: binding(\.labels.alphabet))
+                    .font(.system(.body, design: .monospaced))
+                if let problem = store.settings.labels.alphabetProblem {
+                    Text(problem).foregroundStyle(.red).font(.caption)
+                }
+            }
+            Picker("Label length", selection: binding(\.labels.length)) {
+                Text("All the same").tag(AppSettings.LabelLength.same)
+                Text("As short as possible").tag(AppSettings.LabelLength.shortest)
             }
             Toggle("Match physical key positions", isOn: binding(\.labels.matchPhysicalKeys))
             Toggle("Label all visible windows", isOn: binding(\.labels.allWindows))
@@ -224,7 +263,7 @@ public struct SettingsView: View {
             Text("Labels")
         } footer: {
             Text(
-                "Labels use these letters, favoring the first ones. With physical key positions on, labels stay on the same keys as US QWERTY in other layouts."
+                "For layouts like AZERTY or Dvorak: type labels by where the keys sit on a US keyboard."
             )
             .foregroundStyle(.secondary)
         }
@@ -238,7 +277,7 @@ public struct SettingsView: View {
             Text("Stable labels")
         } footer: {
             Text(
-                "After you click a control with a label of two or more letters, it keeps that label next time. Labels unused for 30 days are forgotten."
+                "Clicked controls keep their label so you can learn it. Unused labels are forgotten after 30 days."
             )
             .foregroundStyle(.secondary)
         }
@@ -257,7 +296,7 @@ public struct SettingsView: View {
             Text("Clicking")
         } footer: {
             Text(
-                "Thorough also finds clickable controls that aren't marked as buttons or links, but is slower on large pages. You can override this per app under Apps. Showing labels again lets you click through menus and dialogs in one go; it stops at text fields or with Esc."
+                "Thorough finds more buttons on web pages, but is slower."
             )
             .foregroundStyle(.secondary)
         }
@@ -318,7 +357,7 @@ public struct SettingsView: View {
             }
         } footer: {
             Text(
-                "Hold ⇧ while scrolling to use the second speed. You can set it slower than normal for fine scrolling."
+                "Hold ⇧ while scrolling for the second speed."
             )
             .foregroundStyle(.secondary)
         }
@@ -329,7 +368,7 @@ public struct SettingsView: View {
             Toggle("Show labels automatically", isOn: binding(\.missionControl.autoActivate))
         } footer: {
             Text(
-                "Labels appear on every window and desktop, with each window's app icon. You can also press your label shortcut while Mission Control is open."
+                "Every window gets a label when Mission Control opens. With this off, press your label shortcut there."
             )
             .foregroundStyle(.secondary)
         }
@@ -341,8 +380,8 @@ public struct SettingsView: View {
         } footer: {
             Text(
                 context.instantSpacesSupported
-                    ? "Skips the slide animation. If a macOS update breaks it, ⌃← / ⌃→ fall back to normal switching."
-                    : "Not available on this version of macOS yet."
+                    ? "Skips the slide animation."
+                    : "Not supported on macOS 27 yet."
             )
             .foregroundStyle(.secondary)
         }
@@ -373,7 +412,7 @@ public struct SettingsView: View {
         } header: {
             Text("Ignored apps")
         } footer: {
-            Text("Salad stays inactive in these apps and passes all shortcuts through.")
+            Text("Salad's shortcuts are off in these apps.")
                 .foregroundStyle(.secondary)
         }
         Section {
@@ -407,7 +446,7 @@ public struct SettingsView: View {
                 Button("Import…", action: importFile)
             }
         } footer: {
-            Text("Changes apply as soon as the file is saved, so you can manage it in your dotfiles.")
+            Text("Edits to the file apply as soon as it's saved.")
                 .foregroundStyle(.secondary)
         }
         Section {
@@ -497,10 +536,13 @@ private struct SliderWithValue: View {
 }
 
 /// The page title in the title bar band. Scrolled content passes under it: on macOS 26 the system's
-/// scroll edge effect fades and blurs it, as in System Settings; earlier, a bar material hides it.
+/// scroll edge effect blurs it and, once scrolled, draws a line right under the band, as in System Settings;
+/// earlier, a bar material hides it.
 private struct PageTitleBar: ViewModifier {
     let title: String
     let height: CGFloat
+    /// Whether content has scrolled under the title. The line under the title shows only then.
+    @State private var scrolled = false
 
     func body(content: Content) -> some View {
         let label = Text(title)
@@ -513,7 +555,13 @@ private struct PageTitleBar: ViewModifier {
             if #available(macOS 26, *) {
                 content
                     .safeAreaBar(edge: .top, spacing: 0) { label }
-                    .scrollEdgeEffectStyle(.soft, for: .top)
+                    // The hard style draws its line even when hidden, so use it only once scrolled.
+                    .scrollEdgeEffectStyle(scrolled ? .hard : .soft, for: .top)
+                    .onScrollGeometryChange(for: Bool.self) { geometry in
+                        geometry.contentOffset.y + geometry.contentInsets.top > 1
+                    } action: { _, isScrolled in
+                        scrolled = isScrolled
+                    }
             } else {
                 content.safeAreaInset(edge: .top, spacing: 0) { label.background(.bar) }
             }

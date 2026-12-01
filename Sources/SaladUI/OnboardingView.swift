@@ -18,9 +18,24 @@ public final class OnboardingModel {
     public var foundCucumber = false
     public var scrolledToBottom = false
 
+    /// Label-mode shortcuts the tour offers.
+    public enum ShortcutChoice: CaseIterable, Sendable {
+        case shiftCommandSpace, rightCommandTap
+        /// One the user recorded.
+        case custom
+    }
+
     /// The current label-mode shortcut, kept up to date by the app.
     public var labelShortcutText = "⇧⌘Space"
-    @ObservationIgnored public var useHyperSet: () -> Void = {}
+    /// Which option the current shortcut is.
+    public var shortcutChoice = ShortcutChoice.shiftCommandSpace
+    /// What the current shortcut conflicts with, if anything.
+    public var labelShortcutConflict: String?
+    /// Siri may use ⇧⌘Space on this Mac, so tapping Right ⌘ is suggested instead.
+    public var siriMayUseShiftCommandSpace = false
+    /// Picks one of the preset options (not `.custom`).
+    @ObservationIgnored public var chooseShortcut: (ShortcutChoice) -> Void = { _ in }
+    @ObservationIgnored public var recordShortcut: (Shortcut) -> Void = { _ in }
     @ObservationIgnored public var openSettings: () -> Void = {}
     @ObservationIgnored public var finish: () -> Void = {}
 
@@ -36,10 +51,13 @@ public final class OnboardingModel {
 public struct OnboardingView: View {
     private let model: OnboardingModel
     private let permission: AccessibilityPermission
+    private let recorder: ShortcutRecorder
+    @FocusState private var shortcutListFocused: Bool
 
-    public init(model: OnboardingModel, permission: AccessibilityPermission) {
+    public init(model: OnboardingModel, permission: AccessibilityPermission, recorder: ShortcutRecorder) {
         self.model = model
         self.permission = permission
+        self.recorder = recorder
     }
 
     public var body: some View {
@@ -93,15 +111,89 @@ public struct OnboardingView: View {
         AccessibilityStepView(permission: permission, onContinue: { model.next() }, showsContinue: false)
     }
 
+    private static let recorderID = "tour"
+
     private var shortcuts: some View {
-        VStack(spacing: 20) {
-            Keycap(text: model.labelShortcutText, large: true)
-            Text("Press this in any app.")
+        VStack(spacing: 18) {
+            Text("How do you want to show labels?")
                 .font(.title2.weight(.semibold))
-            Button("Use Caps Lock Instead") { model.useHyperSet() }
-                .buttonStyle(.link)
-                .help("Turns Caps Lock into a Hyper key: Hyper F shows labels. Change it any time in Settings.")
+            VStack(spacing: 8) {
+                ForEach(OnboardingModel.ShortcutChoice.allCases, id: \.self) { choice in
+                    ShortcutChoiceRow(
+                        title: title(for: choice), detail: detail(for: choice),
+                        detailIsWarning: choice == .custom && model.labelShortcutConflict != nil,
+                        trailing: trailing(for: choice),
+                        selected: isSelected(choice), recommended: choice == recommendedChoice
+                    ) { select(choice) }
+                }
+            }
+            .frame(width: 440)
+            // ↑ and ↓ move the selection, like a radio group. The rows show the selection, so the
+            // list itself needs no focus ring.
+            .focusable()
+            .focused($shortcutListFocused)
+            .focusEffectDisabled()
+            .onKeyPress(.upArrow) { moveShortcutChoice(by: -1) }
+            .onKeyPress(.downArrow) { moveShortcutChoice(by: 1) }
+            .onAppear { shortcutListFocused = true }
+            .onDisappear { recorder.stop() }
+            Text("You can change this any time in Settings.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
         }
+    }
+
+    private var isRecording: Bool { recorder.recording == Self.recorderID }
+
+    private func isSelected(_ choice: OnboardingModel.ShortcutChoice) -> Bool {
+        isRecording ? choice == .custom : model.shortcutChoice == choice
+    }
+
+    private func select(_ choice: OnboardingModel.ShortcutChoice) {
+        guard choice == .custom else {
+            recorder.stop()
+            return model.chooseShortcut(choice)
+        }
+        if isRecording { return recorder.stop() }
+        recorder.start(Self.recorderID) { shortcut in
+            // Delete would clear it; the tour always leaves a shortcut set.
+            if let shortcut { model.recordShortcut(shortcut) }
+        }
+    }
+
+    private func moveShortcutChoice(by offset: Int) -> KeyPress.Result {
+        let choices = OnboardingModel.ShortcutChoice.allCases
+        let current = choices.firstIndex(of: model.shortcutChoice) ?? 0
+        let next = choices[min(max(current + offset, 0), choices.count - 1)]
+        if next != model.shortcutChoice { select(next) }
+        return .handled
+    }
+
+    private var recommendedChoice: OnboardingModel.ShortcutChoice {
+        model.siriMayUseShiftCommandSpace ? .rightCommandTap : .shiftCommandSpace
+    }
+
+    private func title(for choice: OnboardingModel.ShortcutChoice) -> String {
+        switch choice {
+        case .shiftCommandSpace: "⇧⌘Space"
+        case .rightCommandTap: "Tap Right ⌘"
+        case .custom: "Record your own"
+        }
+    }
+
+    private func detail(for choice: OnboardingModel.ShortcutChoice) -> String? {
+        switch choice {
+        case .shiftCommandSpace: model.siriMayUseShiftCommandSpace ? "Siri may also use this." : nil
+        case .rightCommandTap: "Your ⌘ shortcuts still work."
+        case .custom: isRecording ? nil : model.shortcutChoice == .custom ? model.labelShortcutConflict : nil
+        }
+    }
+
+    /// The recorded shortcut, or a prompt while recording.
+    private func trailing(for choice: OnboardingModel.ShortcutChoice) -> String? {
+        guard choice == .custom else { return nil }
+        if isRecording { return recorder.preview.isEmpty ? "Press keys…" : recorder.preview }
+        return model.shortcutChoice == .custom ? model.labelShortcutText : nil
     }
 
     private var done: some View {
@@ -139,6 +231,65 @@ public struct OnboardingView: View {
                 .foregroundStyle(.secondary)
         }
         .frame(minWidth: 64)
+    }
+}
+
+/// One shortcut option in the tour: a radio-style card.
+private struct ShortcutChoiceRow: View {
+    let title: String
+    let detail: String?
+    let detailIsWarning: Bool
+    let trailing: String?
+    let selected: Bool
+    let recommended: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(selected ? Color.accentColor : Color.secondary.opacity(0.6))
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Text(title).font(.body.weight(.semibold))
+                        if recommended {
+                            Text("Recommended")
+                                .font(.caption.weight(.medium))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                    }
+                    if let detail {
+                        Text(detail)
+                            .font(.callout)
+                            .foregroundStyle(detailIsWarning ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                    }
+                }
+                Spacer(minLength: 0)
+                if let trailing {
+                    Text(trailing)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 54)
+            .contentShape(Rectangle())
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(selected ? Color.accentColor.opacity(0.07) : Color.primary.opacity(0.025))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(
+                        selected ? Color.accentColor.opacity(0.7) : Color.primary.opacity(0.1),
+                        lineWidth: selected ? 1.5 : 1)
+            )
+        }
+        .buttonStyle(.plain)
     }
 }
 

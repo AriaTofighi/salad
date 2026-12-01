@@ -278,7 +278,14 @@ struct ShortcutConflictTests {
         #expect(ShortcutConflicts.conflict(for: .chord(keyCode: 44, modifiers: [.shift, .command])) != nil)
     }
 
-    @Test("modifier taps and Hyper chords never conflict")
+    @Test("⇧⌘Space is flagged where Siri uses it")
+    func siri() {
+        let flagged = ShortcutConflicts.conflict(for: .shiftCommandSpace) != nil
+        if ShortcutConflicts.siriUsesShiftCommandSpace { #expect(flagged) }
+        #expect(ShortcutConflicts.conflict(for: .modifierTap(key: .leftCommand, double: true)) != nil)
+    }
+
+    @Test("single modifier taps and Hyper chords never conflict")
     func neverConflicting() {
         #expect(ShortcutConflicts.conflict(for: .modifierTap(key: .rightCommand, double: false)) == nil)
         #expect(ShortcutConflicts.conflict(for: .chord(keyCode: 3, modifiers: .hyper)) == nil)

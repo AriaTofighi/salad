@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: StatusItemController?
     private var onboardingWindow: NSWindow?
     private var settingsWindow: NSWindow?
+    private var settingsButtons: WindowButtonPosition?
     private var tourWindow: NSWindow?
     private var inspectorWindow: NSWindow?
     private let tour = OnboardingModel()
@@ -113,6 +114,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func openSettingsFromMenu(_ sender: Any?) { showSettings() }
 
     /// Clicking Salad in the Dock (shown only while a window is open) brings its windows back.
+    /// Opening Salad again from Spotlight, Finder or Launchpad lands here too, which is how to
+    /// reach Settings with the menu bar icon hidden.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         let windows = [tourWindow, onboardingWindow, settingsWindow, inspectorWindow].compactMap { $0 }
         if let window = windows.first(where: { $0.isVisible || $0.isMiniaturized }) {
@@ -230,6 +233,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         modes?.apply(settings)
         router?.apply(settings.shortcuts)
         tour.labelShortcutText = shortcutName(for: .labels) ?? "your label shortcut"
+        tour.shortcutChoice = Self.shortcutChoice(in: settings)
+        tour.labelShortcutConflict = settings.shortcuts.labels.flatMap(ShortcutConflicts.conflict(for:))
+        tour.siriMayUseShiftCommandSpace = ShortcutConflicts.siriUsesShiftCommandSpace
         applyVision(settings.vision)
         updateFrontmostIgnored()
 
@@ -245,6 +251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             hyperApplied = hyper.enabled
         }
+        statusItem?.setShown(settings.showMenuBarIcon)
         statusItem?.refresh()
     }
 
@@ -259,6 +266,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .grid: shortcuts.grid
             }
         return shortcut?.displayName(keyName: layout.displayName(for:))
+    }
+
+    // MARK: Shortcut choice
+
+    private static let rightCommandTap = Shortcut.modifierTap(key: .rightCommand, double: false)
+
+    /// Which of the tour's options `settings` uses for labels.
+    private static func shortcutChoice(in settings: AppSettings) -> OnboardingModel.ShortcutChoice {
+        switch settings.shortcuts.labels {
+        case Shortcut.shiftCommandSpace: .shiftCommandSpace
+        case rightCommandTap: .rightCommandTap
+        default: .custom
+        }
+    }
+
+    /// Applies a preset shortcut picked in the tour.
+    private func chooseLabelShortcut(_ choice: OnboardingModel.ShortcutChoice) {
+        let shortcut: Shortcut
+        switch choice {
+        case .shiftCommandSpace: shortcut = .shiftCommandSpace
+        case .rightCommandTap: shortcut = Self.rightCommandTap
+        case .custom: return  // recorded instead
+        }
+        settings?.update { $0.shortcuts.labels = shortcut }
     }
 
     private func togglePause() {
@@ -397,6 +428,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 version: "\(AppInfo.version) (\(AppInfo.build))",
                 showTour: { [weak self] in self?.showTour() },
+                isPaused: { [weak self] in self?.isPaused ?? false },
+                setPaused: { [weak self] paused in
+                    guard let self, paused != self.isPaused else { return }
+                    self.togglePause()
+                },
                 instantSpacesSupported: InstantSpaceSwitch.isSupported,
                 modelChanged: { [weak self] in
                     guard let self, let current = self.settings?.settings.vision else { return }
@@ -411,16 +447,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         recorder: recorder)))
             window.title = "Salad Settings"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-            // An empty unified toolbar gives the tall title bar System Settings has. The settings view
-            // draws its own page title in that band, beside the window buttons.
+            // An empty compact toolbar keeps the window buttons in a short title bar. The settings view
+            // draws its own taller page title band. A .unified toolbar would draw its scroll-edge line
+            // well below that band instead of right under the title.
             window.toolbar = NSToolbar(identifier: "SettingsToolbar")
-            window.toolbarStyle = .unified
+            window.toolbarStyle = .unifiedCompact
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.titlebarSeparatorStyle = .none
             window.setContentSize(CGSize(width: 760, height: 540))
             window.isReleasedWhenClosed = false
             window.delegate = self
+            // Level with the page title, which is centered in its band.
+            settingsButtons = WindowButtonPosition(window: window, centerFromTop: SettingsView.titleBandHeight / 2)
             settingsWindow = window
         }
         presentWindow(settingsWindow)
@@ -449,23 +488,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         modes?.allowsOwnWindows = true
 
         tour.step = .welcome
-        tour.useHyperSet = { [weak self] in
-            self?.settings?.update { settings in
-                settings.hyperKey.enabled = true
-                settings.shortcuts.labels = .chord(keyCode: 3, modifiers: .hyper)  // F
-                settings.shortcuts.search = .chord(keyCode: 1, modifiers: .hyper)  // S
-                settings.shortcuts.scroll = .chord(keyCode: 38, modifiers: .hyper)  // J
-                settings.shortcuts.palette = .chord(keyCode: 35, modifiers: .hyper)  // P
-                settings.shortcuts.grid = .chord(keyCode: 5, modifiers: .hyper)  // G
-            }
-        }
+        tour.chooseShortcut = { [weak self] choice in self?.chooseLabelShortcut(choice) }
+        tour.recordShortcut = { [weak self] shortcut in self?.settings?.update { $0.shortcuts.labels = shortcut } }
         tour.openSettings = { [weak self] in self?.showSettings() }
         tour.finish = { [weak self] in self?.tourWindow?.close() }
+
+        // First run where Siri may own ⇧⌘Space: start on the tour's recommended shortcut instead,
+        // shown selected on the shortcut step. A shortcut the user already picked is left alone.
+        if !UserDefaults.standard.bool(forKey: Self.tourCompletedKey), ShortcutConflicts.siriUsesShiftCommandSpace,
+            settings?.settings.shortcuts.labels == .shiftCommandSpace
+        {
+            chooseLabelShortcut(.rightCommandTap)
+        }
 
         if tourWindow == nil {
             let window = NSWindow(
                 contentViewController: NSHostingController(
-                    rootView: OnboardingView(model: tour, permission: permission)))
+                    rootView: OnboardingView(model: tour, permission: permission, recorder: recorder)))
             window.title = "Welcome to Salad"
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false

@@ -20,6 +20,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var missionControl = MissionControlSettings()
     public var vision = Vision()
 
+    /// Show Salad's icon in the menu bar. With it hidden, opening Salad again (Spotlight,
+    /// Finder, Launchpad) shows Settings.
+    public var showMenuBarIcon = true
+
     public init() {}
 
     public struct Vision: Codable, Equatable, Sendable {
@@ -72,13 +76,45 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case topLeft, leftCenter, center
     }
 
+    /// The label letter presets.
+    public enum LabelAlphabet {
+        /// Keys under resting fingers first, then the rest by reach.
+        public static let homeRow = "fjdkslaghrueiwoqptyvmcnxbz"
+        public static let alphabetical = "abcdefghijklmnopqrstuvwxyz"
+    }
+
+    /// How label letters are ordered: a preset for `Labels.alphabet`, or the user's own.
+    public enum LetterOrder: String, Sendable, CaseIterable {
+        case homeRow
+        case alphabetical
+        case custom
+
+        public var alphabet: String? {
+            switch self {
+            case .homeRow: LabelAlphabet.homeRow
+            case .alphabetical: LabelAlphabet.alphabetical
+            case .custom: nil
+            }
+        }
+    }
+
+    /// How long labels get when there are more controls than letters.
+    public enum LabelLength: String, Codable, Sendable, CaseIterable {
+        /// Every label the same length, grouped by first letter: `ff fj fd …`.
+        case same
+        /// One letter where possible; the last letters become two-letter prefixes.
+        case shortest
+    }
+
     public struct Labels: Codable, Equatable, Sendable {
-        public var alphabet = "fjdkslaghrueiwoqptyvmcnxbz"
+        public var alphabet = LabelAlphabet.homeRow
+        public var length = LabelLength.same
         /// Match keys by their US QWERTY position instead of the letter the layout types.
         public var matchPhysicalKeys = false
         public var position = LabelPosition.topLeft
-        /// Clicked elements keep their label next time (PLAN.md F14).
-        public var stableLabels = true
+        /// Clicked elements keep their label next time (PLAN.md F14). Off by default: pinned
+        /// labels break the predictable order of fresh ones.
+        public var stableLabels = false
         /// Label every visible window, not just the front one (PLAN.md X8).
         public var allWindows = false
         public init() {}
@@ -184,6 +220,7 @@ extension AppSettings {
         stats = c.value(.stats, or: d.stats)
         missionControl = c.value(.missionControl, or: d.missionControl)
         vision = c.value(.vision, or: d.vision)
+        showMenuBarIcon = c.value(.showMenuBarIcon, or: d.showMenuBarIcon)
     }
 }
 
@@ -254,6 +291,7 @@ extension AppSettings.Labels {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = Self()
         alphabet = c.value(.alphabet, or: d.alphabet)
+        length = c.value(.length, or: d.length)
         matchPhysicalKeys = c.value(.matchPhysicalKeys, or: d.matchPhysicalKeys)
         position = c.value(.position, or: d.position)
         stableLabels = c.value(.stableLabels, or: d.stableLabels)
@@ -322,6 +360,11 @@ extension AppSettings.Labels {
         return alphabet.lowercased().filter { character in
             !Self.reservedCharacters.contains(character) && !character.isWhitespace && seen.insert(character).inserted
         }
+    }
+
+    /// Which preset the alphabet matches, or `.custom`.
+    public var letterOrder: AppSettings.LetterOrder {
+        AppSettings.LetterOrder.allCases.first { $0.alphabet == alphabet } ?? .custom
     }
 
     /// A reason the alphabet can't be used, or `nil` if it's fine.

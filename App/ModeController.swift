@@ -255,7 +255,9 @@ final class ModeController {
     func apply(_ settings: AppSettings) {
         self.settings = settings
         let alphabet = settings.labels.cleanedAlphabet
-        generator = LabelGenerator(alphabet: alphabet.count >= 2 ? alphabet : LabelGenerator.defaultAlphabet)
+        generator = LabelGenerator(
+            alphabet: alphabet.count >= 2 ? alphabet : LabelGenerator.defaultAlphabet,
+            length: settings.labels.length == .shortest ? .shortest : .uniform)
         layout.matchPhysicalKeys = settings.labels.matchPhysicalKeys
         overlay.theme = LabelTheme(settings.appearance)
         overlay.labelPosition = settings.labels.position
@@ -459,7 +461,9 @@ final class ModeController {
                 return
             }
             let typed = session.matcher.typed
-            let newLabels = generator.labels(count: added.count, avoiding: Set(session.matcher.labels))
+            let newLabels = generator.labels(
+                count: added.count, avoiding: Set(session.matcher.labels),
+                minimumLength: session.matcher.labels.map(\.count).max() ?? 1)
             let elements: [UIElementSnapshot]
             let labels: [String]
             if newLabels.count == added.count {

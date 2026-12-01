@@ -51,6 +51,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         return .ready
     }
 
+    /// Shows or hides the icon (Settings → General). Hidden, it costs no menu bar space; Settings
+    /// is still a relaunch away.
+    func setShown(_ shown: Bool) {
+        item.isVisible = shown
+    }
+
     /// Updates the icon to match the current state.
     func refresh() {
         let (symbol, description): (String?, String) =

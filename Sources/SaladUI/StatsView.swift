@@ -23,7 +23,7 @@ struct StatsView: View {
         Section {
             Toggle("Keep usage stats", isOn: enabled)
         } footer: {
-            Text("Counts how often you use Salad and in which apps. Stored only on this Mac, never sent anywhere.")
+            Text("Your stats never leave this Mac.")
                 .foregroundStyle(.secondary)
         }
         if settings.settings.stats.enabled {
@@ -63,7 +63,7 @@ struct StatsView: View {
                         Text("Your click counts and history start again from zero.")
                     }
             } footer: {
-                Text("Time saved assumes each keyboard click spares one trip to the mouse.")
+                Text("Assumes each click saves one reach for the mouse.")
                     .foregroundStyle(.secondary)
             }
         }

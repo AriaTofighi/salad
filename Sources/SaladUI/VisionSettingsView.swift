@@ -34,7 +34,7 @@ struct VisionSettingsView: View {
             }
         } footer: {
             Text(
-                "Salad can find controls that apps don't expose to accessibility, adding labels for them a moment after the others. It needs Screen Recording, but captures only the front window, only while labels are showing. Images stay on your Mac."
+                "Looks at the screen to find buttons Salad can't otherwise see. Only the front window is captured, only while labels are showing, and nothing leaves this Mac."
             )
             .foregroundStyle(.secondary)
         }
@@ -55,7 +55,7 @@ struct VisionSettingsView: View {
             Text("Icon and button detector")
         } footer: {
             Text(
-                "Text recognition is built in. The optional detector also finds icon-only buttons, checkboxes, and toggles. It's a separate download (about 20 MB, AGPL-3.0), verified against its published checksum before installing."
+                "Also finds icon-only buttons, checkboxes and toggles. About 20 MB."
             )
             .foregroundStyle(.secondary)
         }

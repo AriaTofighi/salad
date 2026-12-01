@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import CoreFoundation
+import Foundation
 
 /// Warns when a shortcut is already used by macOS or by popular apps (PLAN.md §4.14,
 /// "Conflict checker").
@@ -21,9 +22,26 @@ public enum ShortcutConflicts {
         (13, [.command], "closing windows"),
     ]
 
+    /// From macOS 27, ⇧⌘Space asks Siri about the front window (Visual Intelligence) when
+    /// Siri AI is on. That shortcut isn't in the symbolic hot key preferences, so it's listed here.
+    public static var siriUsesShiftCommandSpace: Bool {
+        ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
+    }
+
     /// A sentence describing what else uses `shortcut`, or `nil` if nothing known does.
     public static func conflict(for shortcut: Shortcut) -> String? {
-        guard case .chord(let keyCode, let modifiers) = shortcut else { return nil }
+        let keyCode: UInt16
+        let modifiers: ModifierSet
+        switch shortcut {
+        case .modifierTap(let key, let double):
+            guard double, key.modifier == .command else { return nil }
+            return "Siri also opens on a ⌘ double-tap, if its shortcut is set to that."
+        case .chord(let code, let mods):
+            (keyCode, modifiers) = (code, mods)
+        }
+        if keyCode == 49, modifiers == [.shift, .command], siriUsesShiftCommandSpace {
+            return "Also used for Siri's Visual Intelligence when Siri AI is on."
+        }
         if let known = wellKnown.first(where: { $0.keyCode == keyCode && $0.modifiers == modifiers }) {
             return "Also used for \(known.use)."
         }

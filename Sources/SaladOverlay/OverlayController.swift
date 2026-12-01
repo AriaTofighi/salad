@@ -371,6 +371,9 @@ public final class OverlayController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
+        // No appear animation: labels and scroll outlines should be there the instant they're
+        // ordered in, not zoom in (newer macOS animates borderless panels by default).
+        panel.animationBehavior = .none
         panel.level = .screenSaver
         panel.ignoresMouseEvents = true
         panel.isReleasedWhenClosed = false

@@ -17,6 +17,7 @@ public final class FloatingPanel<Content: View> {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false  // the SwiftUI content draws its own
+        panel.animationBehavior = .none  // appear instantly, like the labels
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
         panel.ignoresMouseEvents = true
         panel.isReleasedWhenClosed = false

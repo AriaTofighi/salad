@@ -4,13 +4,13 @@
 
 Free and open source (GPL-3.0). No trial, no license key, no telemetry.
 
-> **Status: pre-alpha (Phase 9).** Press ⇧⌘Space and labels appear on the controls of the app in front of you, including web pages and Electron apps: type a label to click it. Press `/` to search controls by their text, or Space to scroll with the keyboard. There's also a menu command palette, a grid to click anywhere, Mission Control labels and optional vision. See [PLAN.md](PLAN.md) for the full roadmap.
+> **Status: beta (0.9), heading for 1.0.** Press your label shortcut and labels appear on the controls of the app in front of you, including web pages and Electron apps: type a label to click it. Press `/` to search controls by their text, or Space to scroll with the keyboard. There's also a menu command palette, a grid to click anywhere, Mission Control labels and optional vision. See [PLAN.md](PLAN.md) for the full roadmap.
 
 ## Keys
 
 | Where | Key | Does |
 |---|---|---|
-| Anywhere | ⇧⌘Space | Show labels (press again to hide) |
+| Anywhere | Tap Right ⌘ (⇧⌘Space before macOS 27) | Show labels (press again to hide) |
 | Labels | a label's letters | Click it |
 | Labels | `/` | Switch to search |
 | Labels | Space (nothing typed) | Switch to scroll mode |
@@ -38,7 +38,7 @@ Free and open source (GPL-3.0). No trial, no license key, no telemetry.
 Open them from the menu bar icon → **Settings…**, or by opening Salad again (for example from Spotlight) if you've hidden the icon. Everything applies immediately and is saved to `~/.config/salad/config.json`, which you can also edit by hand or keep in your dotfiles: changes to the file apply as soon as it's saved.
 
 - **General**: launch at login, show or hide the menu bar icon, and pause Salad.
-- **Shortcuts** for labels, search and scrolling: any key combination, or a modifier tapped on its own (once or twice). Only ⇧⌘Space is set out of the box; the welcome tour suggests tapping Right ⌘ instead, since on macOS 27 Siri's Visual Intelligence can also use ⇧⌘Space.
+- **Shortcuts** for labels, search and scrolling: any key combination, or a modifier tapped on its own (once or twice). Only the label shortcut is set out of the box: a tap of Right ⌘ on macOS 27, where Siri's Visual Intelligence can also use ⇧⌘Space, and ⇧⌘Space on earlier versions. The welcome tour lets you pick another.
 - **Hyper key**: Caps Lock becomes ⌃⌥⇧⌘, so shortcuts like Hyper F rarely conflict with other apps. Caps Lock goes back to normal when you turn it off or quit Salad.
 - **Labels**: the letter order (home row first, alphabetical or your own), whether labels all have the same length (`ff fj fd …`, the default) or are as short as possible, matching by key position on non-QWERTY layouts, and where labels sit. Labels go to controls top to bottom, left to right.
 - **Appearance**: Classic, Dark, Light, High contrast and Glass themes, size, corner radius, opacity.

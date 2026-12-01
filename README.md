@@ -35,14 +35,15 @@ Free and open source (GPL-3.0). No trial, no license key, no telemetry.
 
 ## Settings
 
-Open them from the menu bar icon → **Settings…**. Everything applies immediately and is saved to `~/.config/salad/config.json`, which you can also edit by hand or keep in your dotfiles: changes to the file apply as soon as it's saved.
+Open them from the menu bar icon → **Settings…**, or by opening Salad again (for example from Spotlight) if you've hidden the icon. Everything applies immediately and is saved to `~/.config/salad/config.json`, which you can also edit by hand or keep in your dotfiles: changes to the file apply as soon as it's saved.
 
-- **Shortcuts** for labels, search and scrolling: any key combination, or a modifier tapped on its own (once or twice). Only ⇧⌘Space is set out of the box.
+- **General**: launch at login, show or hide the menu bar icon, and pause Salad.
+- **Shortcuts** for labels, search and scrolling: any key combination, or a modifier tapped on its own (once or twice). Only ⇧⌘Space is set out of the box; the welcome tour suggests tapping Right ⌘ instead, since on macOS 27 Siri's Visual Intelligence can also use ⇧⌘Space.
 - **Hyper key**: Caps Lock becomes ⌃⌥⇧⌘, so shortcuts like Hyper F rarely conflict with other apps. Caps Lock goes back to normal when you turn it off or quit Salad.
-- **Labels**: the letters used, matching by key position on non-QWERTY layouts, and where labels sit.
+- **Labels**: the letter order (home row first, alphabetical or your own), whether labels all have the same length (`ff fj fd …`, the default) or are as short as possible, matching by key position on non-QWERTY layouts, and where labels sit. Labels go to controls top to bottom, left to right.
 - **Appearance**: Classic, Dark, Light, High contrast and Glass themes, size, corner radius, opacity.
 - **Click chain**: labels come back after a click opens a menu (or after every click), so you can click through menus and dialogs in one go.
-- **Stable labels**: a control you clicked with a two-letter label keeps it next time. Rename or forget them in Settings.
+- **Stable labels** (off by default): a control you clicked with a two-letter label keeps it next time. Rename or forget them in Settings.
 - **Stats** (off unless you turn them on): clicks, time saved and the apps you use Salad in most, kept only on your Mac.
 - **Mission Control**: labels on every window thumbnail (with its app's icon) and desktop, shown as soon as Mission Control opens if you like.
 - **Instant desktop switching** (experimental, off by default, macOS 26 and earlier): ⌃← and ⌃→ switch desktops without the slide animation.
@@ -89,7 +90,7 @@ gh attestation verify ~/Downloads/Salad-1.0.0.dmg --repo AriaTofighi/salad
 
 ## Build from source
 
-You need the Xcode Command Line Tools (Swift 6) or Xcode 16+.
+You need the Xcode Command Line Tools (Swift 6) or Xcode 16+. On macOS 27, install Xcode: the macOS 27 SDK needs Xcode's SwiftUI macro plugin, so with only the Command Line Tools the Makefile builds against their macOS 26 SDK instead.
 
 ```bash
 make cert   # one time: creates a self-signed "Salad Code Signing" certificate
